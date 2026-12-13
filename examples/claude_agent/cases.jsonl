@@ -1,0 +1,9 @@
+{"id": "per-diem-eu", "input": "What is the daily meal allowance in Spain?", "expected": "EUR 60 per day"}
+{"id": "per-diem-us", "input": "How much can I spend on meals per day in New York?", "expected": "EUR 75 per day"}
+{"id": "hotel-paris", "input": "What's the hotel cap in Paris?", "expected": "EUR 240 per night"}
+{"id": "hotel-default", "input": "What's the maximum hotel rate in Munich?", "expected": "EUR 180 per night"}
+{"id": "rail-class", "input": "Can I book first class for a 3-hour train ride?", "expected": "No, second class under 4 hours"}
+{"id": "flight-class", "input": "Can I fly business to Lisbon (3 hours)?", "expected": "No, economy under 6 hours"}
+{"id": "approval", "input": "My trip costs EUR 2,500. Do I need approval?", "expected": "Yes, from a director"}
+{"id": "receipts", "input": "How long do I have to submit receipts?", "expected": "30 days"}
+{"id": "unknown", "input": "Is my gym membership reimbursed?", "expected": "The policy does not say"}

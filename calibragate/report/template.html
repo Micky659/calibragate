@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<meta name="description" content="CalibraGate report: calibrated regression verdict, judge health, contract checks and counterfactual blame for an AI agent change.">
+<style>
+:root{
+  --paper:#F2F3EE; --panel:#FFFFFF; --sunk:#F7F8F4; --ink:#13161D; --ink2:#3B4250; --muted:#6B7280; --line:#E1E3DA; --line2:#CDD0C5;
+  --pass:#12805C; --pass-s:#E3F3EC; --fail:#C8352C; --fail-s:#FBE6E3; --inc:#5A49C6; --inc-s:#ECE9FB;
+  --chg:#C98A12; --chg-s:#FBF1DC; --add:#0E8486; --add-s:#DDF2F2; --rem:#B5504A; --rem-s:#F8E4E2;
+  --violet:#5A49C6; --mono:"JetBrains Mono",ui-monospace,"Cascadia Code",SFMono-Regular,Consolas,monospace;
+  --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --r:10px; --shadow:0 1px 0 rgba(19,22,29,.04),0 8px 24px -16px rgba(19,22,29,.18);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);font-feature-settings:"tnum" 1,"cv11" 1}
+a{color:var(--violet)}
+code,.mono{font-family:var(--mono);font-size:12.5px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 28px}
+header.top{background:var(--ink);color:#E9EBE4;position:sticky;top:0;z-index:20;border-bottom:1px solid #000}
+header.top .wrap{display:flex;align-items:center;gap:18px;height:56px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.2px}
+.brand svg{display:block}
+.brand small{font:500 11px var(--mono);color:#9AA0AA;letter-spacing:.6px;text-transform:uppercase}
+.runs{display:flex;align-items:center;gap:8px;font:12px var(--mono);color:#C7CBD2;margin-left:auto;min-width:0}
+.runs .chip{background:#232733;border:1px solid #333948;padding:3px 8px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+.runs .arrow{color:#7C8492}
+nav.tabs{display:flex;gap:2px;margin-left:12px}
+nav.tabs a{color:#B9BEC7;text-decoration:none;font-size:13px;padding:6px 10px;border-radius:6px}
+nav.tabs a:hover{background:#232733;color:#fff}
+main{padding:26px 0 60px}
+h1{font-size:22px;line-height:1.25;margin:0 0 4px;letter-spacing:-.2px}
+h2{font-size:15px;margin:0;letter-spacing:.1px}
+.kicker{font:600 11px var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:var(--muted)}
+.sub{color:var(--muted);font-size:13px}
+section{margin-top:22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.card>.hd{display:flex;align-items:baseline;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.card>.hd .sub{margin-left:auto}
+.card>.bd{padding:16px 18px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}
+@media (max-width:980px){.g2,.g3{grid-template-columns:1fr}nav.tabs{display:none}}
+
+/* hero */
+.hero{display:grid;grid-template-columns:340px 1fr;gap:0;overflow:hidden}
+@media (max-width:980px){.hero{grid-template-columns:1fr}}
+.verdict{padding:22px 22px 20px;position:relative;color:#fff}
+.verdict.REGRESSION{background:linear-gradient(160deg,#C8352C,#9E241E)}
+.verdict.PASS{background:linear-gradient(160deg,#12805C,#0B5E43)}
+.verdict.INCONCLUSIVE{background:linear-gradient(160deg,#5A49C6,#3E3096)}
+.verdict .k{font:600 11px var(--mono);letter-spacing:1.6px;text-transform:uppercase;opacity:.8}
+.verdict .word{font:800 34px/1.05 var(--sans);letter-spacing:.5px;margin:8px 0 10px}
+.verdict .big{font:700 44px/1 var(--sans);letter-spacing:-1px;margin-top:16px}
+.verdict .big small{font:600 15px var(--sans);opacity:.85;margin-left:6px;letter-spacing:0}
+.verdict .ci{font:13px var(--mono);opacity:.9;margin-top:6px}
+.verdict .reason{font-size:13.5px;opacity:.95;line-height:1.45}
+.verdict .meth{display:inline-flex;gap:6px;align-items:center;margin-top:14px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:3px 10px;font:12px var(--mono)}
+.verdict .exit{position:absolute;top:18px;right:18px;font:11px var(--mono);opacity:.75}
+.plot{padding:18px 22px 14px}
+.plot .t{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}
+.plot .t .sub{margin-left:auto}
+.blocking{border-top:1px solid var(--line);padding:12px 22px;background:var(--sunk);display:flex;flex-direction:column;gap:6px}
+.blocking div{display:flex;gap:8px;align-items:flex-start;font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px;margin-top:6px}
+svg text{font-family:var(--sans)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin-top:6px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:14px;height:8px;border-radius:2px;display:inline-block}
+
+/* kpis */
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:0}
+@media (max-width:980px){.kpis{grid-template-columns:repeat(2,1fr)}}
+.kpi{padding:14px 18px;border-right:1px solid var(--line)}
+.kpi:last-child{border-right:0}
+.kpi .l{font-size:12px;color:var(--muted)}
+.kpi .v{font:700 20px var(--sans);margin-top:4px;letter-spacing:-.2px}
+.kpi .v .from{font-weight:500;color:var(--muted);font-size:14px}
+.kpi .d{font:600 12px var(--mono);margin-top:2px}
+.good{color:var(--pass)}.bad{color:var(--fail)}.neutral{color:var(--muted)}
+
+/* blame */
+.blame-head{font-size:15px;line-height:1.5;margin:0 0 14px}
+.bars{display:flex;flex-direction:column;gap:10px}
+.bar{display:grid;grid-template-columns:minmax(180px,300px) 1fr 150px;gap:12px;align-items:center}
+.bar .n{font:12.5px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .n b{font-family:var(--sans);font-weight:600;font-size:13px}
+.track{height:18px;background:var(--sunk);border:1px solid var(--line);border-radius:4px;position:relative;overflow:hidden}
+.fill{position:absolute;left:0;top:0;bottom:0;background:var(--fail);border-radius:3px 0 0 3px}
+.fill.suff{background:repeating-linear-gradient(135deg,rgba(200,53,44,.22) 0 4px,rgba(200,53,44,.10) 4px 8px)}
+.bar .v{font:12px var(--mono);text-align:right;color:var(--ink2)}
+.tag{display:inline-block;font:600 10.5px var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:1px 6px;border-radius:4px;vertical-align:1px}
+.tag.remove{background:var(--add-s);color:var(--add)}.tag.restore{background:var(--chg-s);color:#8A5B00}.tag.joint{background:var(--inc-s);color:var(--inc)}
+.note{font-size:12.5px;color:var(--muted);margin-top:12px;line-height:1.5}
+
+/* judge */
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 11px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--muted);background:var(--sunk)}
+td.num,th.num{text-align:right;font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+.checks{display:flex;flex-direction:column;gap:8px}
+.check{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);font-size:13px}
+.check .id{font:600 11px var(--mono);letter-spacing:.5px;white-space:nowrap;padding-top:1px}
+.check.pass .id{color:var(--pass)}.check.fail .id{color:var(--fail)}.check.warn .id{color:#9A6700}
+.check.fail{background:var(--fail-s);border-color:#F2C6C1}.check.warn{background:#FFF7E3;border-color:#F0DDAA}
+.meter{display:flex;align-items:center;gap:10px;font:12px var(--mono)}
+
+/* cases */
+.filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.fchip{border:1px solid var(--line2);background:var(--panel);border-radius:999px;padding:4px 11px;font:12px var(--sans);cursor:pointer;color:var(--ink2)}
+.fchip[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.fchip .c{font-family:var(--mono);opacity:.7;margin-left:4px}
+input.search{margin-left:auto;border:1px solid var(--line2);border-radius:8px;padding:6px 10px;font:13px var(--sans);min-width:220px;background:var(--panel)}
+.cases td{font-size:13px}
+.cases tr.row{cursor:pointer}
+.cases tr.row:hover td{background:#FAFBF7}
+.cases tr.sel td{background:#F1EFFC}
+.pips{display:inline-flex;gap:3px;vertical-align:middle}
+.pip{width:10px;height:10px;border-radius:2px;background:var(--line2)}
+.pip.p{background:var(--pass)}.pip.f{background:var(--fail)}
+.pip.h{outline:2px solid var(--ink);outline-offset:1px}
+.st{font:600 10.5px var(--mono);text-transform:uppercase;letter-spacing:.4px;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.st.regressed{background:var(--fail-s);color:var(--fail)}.st.improved{background:var(--pass-s);color:var(--pass)}
+.st.flaky{background:var(--inc-s);color:var(--inc)}.st.same_pass{background:#EEF0EA;color:var(--muted)}.st.same_fail{background:#F3E9E8;color:#8A3B35}
+.inp{max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scroll{max-height:440px;overflow:auto}
+
+/* trace diff */
+.diff{display:grid;grid-template-columns:1fr 34px 1fr;font:12.5px var(--mono)}
+.diff .h{position:sticky;top:0;background:var(--sunk);padding:8px 10px;border-bottom:1px solid var(--line);font:600 11px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--muted);z-index:2}
+.diff .cell{padding:5px 10px;border-bottom:1px solid #EEF0E9;min-height:30px;display:flex;align-items:center;gap:8px;cursor:pointer;position:relative;overflow:hidden}
+.diff .cell .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1}
+.diff .cell .tl{position:absolute;bottom:3px;height:3px;border-radius:2px;background:var(--line2)}
+.diff .mid{display:flex;align-items:center;justify-content:center;border-bottom:1px solid #EEF0E9;cursor:pointer}
+.diff .row-hover{background:#F6F5FD}
+.diff .rsel{background:#ECE9FB !important}
+.diff .empty{background:repeating-linear-gradient(135deg,#FAFAF7 0 6px,#F3F4EF 6px 12px)}
+.badge{width:20px;height:20px;border-radius:5px;display:flex;align-items:center;justify-content:center;font:700 11px var(--mono)}
+.badge.same{color:var(--muted)}.badge.changed{background:var(--chg-s);color:#8A5B00}.badge.added{background:var(--add-s);color:var(--add)}.badge.removed{background:var(--rem-s);color:var(--rem)}
+.op{font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:1px 5px;border-radius:3px;background:#EEF0EA;color:var(--ink2);text-transform:uppercase}
+.op.chat{background:#ECE9FB;color:var(--violet)}.op.tool{background:#DDF2F2;color:var(--add)}.op.agent{background:#F1EEE4;color:#6B5A2E}
+.err{color:var(--fail);font-weight:700}
+.rc{font:700 10px var(--mono);background:var(--fail);color:#fff;padding:1px 6px;border-radius:3px;letter-spacing:.4px;white-space:nowrap}
+.detail{border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr}
+.detail .col{padding:12px 14px;min-width:0}
+.detail .col+.col{border-left:1px solid var(--line)}
+.detail h4{margin:0 0 6px;font:600 11px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
+.detail pre{margin:0 0 12px;white-space:pre-wrap;word-break:break-word;font:12px/1.55 var(--mono);background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:8px 10px;max-height:240px;overflow:auto}
+del{background:#F9D5D1;color:#7A1F19;text-decoration:none;border-radius:2px}
+ins{background:#CFEEDF;color:#0B5E43;text-decoration:none;border-radius:2px}
+.attrs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.attrs span{font:11px var(--mono);background:#EEF0EA;padding:2px 6px;border-radius:4px;color:var(--ink2)}
+.attrs span.fault{background:var(--fail-s);color:var(--fail)}
+.pad{padding:14px 18px}
+.empty-state{padding:26px;text-align:center;color:var(--muted)}
+footer{margin-top:34px;color:var(--muted);font-size:12.5px;line-height:1.6}
+footer .refs{columns:2;column-gap:28px}
+@media (max-width:980px){footer .refs{columns:1}}
+.grid>*,.hero>*,.detail>*{min-width:0}
+.card>.bd{overflow-x:auto}
+@media (max-width:720px){
+  .wrap{padding:0 14px}
+  .runs,.brand small{display:none}
+  .hero .verdict .word{font-size:28px}
+  .bar{grid-template-columns:1fr;gap:4px}
+  .bar .v{text-align:left}
+  .detail{grid-template-columns:1fr}
+  .detail .col+.col{border-left:0;border-top:1px solid var(--line)}
+  .diff{min-width:620px}
+  .card>.hd{flex-wrap:wrap}
+  .card>.hd .sub{margin-left:0}
+  input.search{margin-left:0;min-width:0;width:100%}
+  .plot{padding:14px}
+}
+.pill{display:inline-block;font:11px var(--mono);border:1px solid var(--line2);border-radius:999px;padding:1px 8px;color:var(--ink2);background:var(--panel)}
+.trow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#F2F3EE"/><path d="M7 22a9 9 0 0 1 18 0" fill="none" stroke="#13161D" stroke-width="2.4" stroke-linecap="round"/><path d="M16 22 22 12" stroke="#C8352C" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="22" r="2.2" fill="#13161D"/><path d="M9.5 15.5l1.4 1.1M16 11.5v1.8M22.5 15.5l-1.4 1.1" stroke="#13161D" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <div>CalibraGate<br><small>agent regression report</small></div>
+  </div>
+  <nav class="tabs"><a href="#verdict">Verdict</a><a href="#blame">Blame</a><a href="#judge">Judge</a><a href="#contract">Contract</a><a href="#cases">Cases</a></nav>
+  <div class="runs" id="runs"></div>
+</div></header>
+<main><div class="wrap" id="app"></div></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v; else if (k === "html") e.innerHTML = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+const svgNS = "http://www.w3.org/2000/svg";
+function s(tag, attrs, ...kids) { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k))); return e; }
+const pct = (x, d = 1) => (x == null || isNaN(x)) ? "–" : (100 * x).toFixed(d) + "%";
+const pts = (x, d = 1) => (x == null || isNaN(x)) ? "–" : (x >= 0 ? "+" : "−") + Math.abs(100 * x).toFixed(d);
+const num = (x, d = 0) => (x == null || isNaN(x)) ? "–" : Number(x).toLocaleString(undefined, {maximumFractionDigits: d, minimumFractionDigits: d});
+const rel = (a, b) => (!a || a === 0) ? null : (b - a) / a;
+const short = site => { const segs = String(site || "").split("/").filter(x => !x.startsWith("invoke_workflow:case")).map(x => (x.split(":").slice(1).join(":") || x).replace(/#\d+$/, "")); return segs.slice(-2).join(" › ") || site; };
+const METHOD = {ppi: "PPI++ · per-version labels", rg: "Rogan–Gladen · shared calibration", raw: "raw judge · uncalibrated"};
+
+/* ---------------- header ---------------- */
+(function runs() {
+  const r = $("#runs");
+  const tag = x => [x.label, x.meta && x.meta.git_sha].filter(Boolean).join(" @ ");
+  r.append(h("span", {class: "chip", title: "baseline"}, tag(D.base)), h("span", {class: "arrow"}, "→"), h("span", {class: "chip", title: "candidate"}, tag(D.cand)));
+})();
+
+const app = $("#app");
+app.append(h("div", {},
+  h("div", {class: "kicker"}, "Pull-request gate"),
+  h("h1", {}, D.title || `${D.cand.label} vs ${D.base.label}`),
+  h("div", {class: "sub"}, `${D.cases_paired} paired cases · ${D.cand.repeats} repeat(s) each · judge ${D.judge.model} · ${new Date(D.created * 1000).toLocaleString()}`)
+));
+
+/* ---------------- verdict + forest plot ---------------- */
+function forest() {
+  const E = D.estimates, rows = [];
+  if (E.raw_delta) rows.push({k: "raw", name: "Judge, uncorrected", e: E.raw_delta});
+  if (E.rg_delta) rows.push({k: "rg", name: "Rogan–Gladen, shared calibration", e: E.rg_delta});
+  if (E.ppi_delta) rows.push({k: "ppi", name: "PPI++, per-version labels", e: E.ppi_delta});
+  const truth = D.ground_truth ? D.ground_truth.delta : null;
+  const W = 720, rowH = 38, top = 24, left = 228, right = 70, H = top + rows.length * rowH + 34;
+  let lo = Math.min(-D.margin, ...rows.map(r => r.e.lo), truth ?? 0), hi = Math.max(0.02, ...rows.map(r => r.e.hi), truth ?? 0);
+  lo = Math.floor((lo - 0.02) * 20) / 20; hi = Math.ceil((hi + 0.02) * 20) / 20;
+  const x = v => left + (v - lo) / (hi - lo) * (W - left - right);
+  const g = s("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": "Estimated change in true pass rate by estimator"});
+  g.append(s("rect", {x: x(-D.margin), y: top - 8, width: x(0) - x(-D.margin), height: rows.length * rowH + 8, fill: "#ECE9FB"}));
+  g.append(s("text", {x: (x(-D.margin) + x(0)) / 2, y: top - 12, "text-anchor": "middle", "font-size": 10.5, fill: "#5A49C6"}, `margin ${pts(-D.margin, 0)}`));
+  for (let t = lo; t <= hi + 1e-9; t += 0.05) {
+    const xx = x(t);
+    g.append(s("line", {x1: xx, x2: xx, y1: top - 4, y2: top + rows.length * rowH, stroke: Math.abs(t) < 1e-9 ? "#13161D" : "#E1E3DA", "stroke-width": Math.abs(t) < 1e-9 ? 1.3 : 1}));
+    g.append(s("text", {x: xx, y: H - 12, "text-anchor": "middle", "font-size": 11, fill: "#6B7280"}, `${pts(t, 0)}`));
+  }
+  g.append(s("text", {x: W - right + 8, y: H - 12, "font-size": 11, fill: "#6B7280"}, "pts"));
+  rows.forEach((r, i) => {
+    const y = top + i * rowH + rowH / 2, chosen = r.k === D.method;
+    const col = chosen ? (D.verdict === "PASS" ? "#12805C" : D.verdict === "REGRESSION" ? "#C8352C" : "#5A49C6") : "#8B919C";
+    if (chosen) g.append(s("rect", {x: 0, y: y - rowH / 2 + 3, width: W, height: rowH - 6, rx: 6, fill: "#13161D", "fill-opacity": .04}));
+    g.append(s("text", {x: 12, y: y + 4, "font-size": 13, "font-weight": chosen ? 700 : 500, fill: chosen ? "#13161D" : "#3B4250"}, r.name));
+    if (chosen) g.append(s("text", {x: 12, y: y + 17, "font-size": 10, fill: "#6B7280"}, "used for the verdict"));
+    g.append(s("line", {x1: x(r.e.lo), x2: x(r.e.hi), y1: y, y2: y, stroke: col, "stroke-width": chosen ? 4 : 2.5, "stroke-linecap": "round"}));
+    g.append(s("circle", {cx: x(r.e.estimate), cy: y, r: chosen ? 6.5 : 5, fill: "#fff", stroke: col, "stroke-width": chosen ? 3 : 2}));
+    g.append(s("text", {x: W - right + 8, y: y + 4, "font-size": 12, "font-family": "ui-monospace,monospace", fill: col, "font-weight": chosen ? 700 : 500}, pts(r.e.estimate)));
+  });
+  if (truth != null) {
+    g.append(s("line", {x1: x(truth), x2: x(truth), y1: top - 6, y2: top + rows.length * rowH, stroke: "#C98A12", "stroke-width": 2, "stroke-dasharray": "4 3"}));
+    g.append(s("text", {x: x(truth), y: top - 12, "text-anchor": "middle", "font-size": 10.5, "font-weight": 600, fill: "#8A5B00"}, `truth ${pts(truth)}`));
+  }
+  return g;
+}
+
+(function hero() {
+  const dec = D.decision, est = D.estimate, V = D.verdict;
+  const card = h("section", {id: "verdict", class: "card hero"});
+  const left = h("div", {class: `verdict ${V}`},
+    h("div", {class: "k"}, "Verdict"), h("div", {class: "exit"}, `exit ${D.exit_code}`),
+    h("div", {class: "word"}, V),
+    h("div", {class: "reason"}, dec.reason),
+    h("div", {class: "big"}, pts(est.delta.estimate), h("small", {}, "pts")),
+    h("div", {class: "ci"}, `95% CI [${pts(est.delta.lo)}, ${pts(est.delta.hi)}] · true pass rate ${pct(est.base.estimate)} → ${pct(est.cand.estimate)}`),
+    h("div", {class: "meth"}, METHOD[D.method] || D.method));
+  const right = h("div", {class: "plot"},
+    h("div", {class: "t"}, h("h2", {}, "Change in true pass rate, by estimator"), h("span", {class: "sub"}, `non-inferiority margin ${pct(D.margin, 0)}`)),
+    forest(),
+    h("div", {class: "legend"},
+      h("span", {}, h("i", {class: "sw", style: "background:#ECE9FB"}), "tolerated drop"),
+      D.ground_truth ? h("span", {}, h("i", {class: "sw", style: "background:#C98A12"}), "ground truth (demo only: simulated annotator)") : null,
+      h("span", {}, "bars are 95% confidence intervals; the case is the unit, repeats are averaged")),
+    h("div", {class: "note"}, D.method_reason));
+  card.append(left, right);
+  const blocks = [...(D.blocking || [])];
+  (dec.checks || []).forEach(c => { if (c.status !== "pass") blocks.push(c.message); });
+  if (dec.needed_cases) blocks.push(`≈ ${dec.needed_cases} more cases${dec.needed_labels ? ` or ≈ ${dec.needed_labels} more sampled labels` : ""} would likely settle the question`);
+  const wrap = h("div", {class: "card", style: "overflow:hidden"}, card);
+  card.classList.remove("card");
+  if (blocks.length) wrap.append(h("div", {class: "blocking"}, blocks.map(b => h("div", {}, h("span", {class: "dot", style: "background:var(--fail)"}), b))));
+  app.append(h("section", {}, wrap));
+})();
+
+/* ---------------- KPIs ---------------- */
+(function kpis() {
+  const b = D.metrics.base, c = D.metrics.cand, e = D.estimate;
+  const item = (label, from, to, fmt, lowerIsBetter, unit = "") => {
+    const r = rel(from, to);
+    const cls = r == null || Math.abs(r) < 0.005 ? "neutral" : ((r < 0) === lowerIsBetter ? "good" : "bad");
+    return h("div", {class: "kpi"}, h("div", {class: "l"}, label),
+      h("div", {class: "v"}, fmt(to), unit, " ", h("span", {class: "from"}, `from ${fmt(from)}${unit}`)),
+      h("div", {class: `d ${cls}`}, r == null ? "–" : `${r >= 0 ? "+" : "−"}${Math.abs(100 * r).toFixed(0)}%`));
+  };
+  const pass = h("div", {class: "kpi"}, h("div", {class: "l"}, "True pass rate (calibrated)"),
+    h("div", {class: "v"}, pct(e.cand.estimate), " ", h("span", {class: "from"}, `from ${pct(e.base.estimate)}`)),
+    h("div", {class: `d ${e.delta.estimate < -D.margin ? "bad" : "neutral"}`}, `${pts(e.delta.estimate)} pts`));
+  app.append(h("section", {}, h("div", {class: "card kpis"}, pass,
+    item("Tokens per run", b.tokens_mean, c.tokens_mean, v => num(v), true),
+    item("Cost per 1k runs", b.cost_mean * 1000, c.cost_mean * 1000, v => "$" + num(v, 2), true),
+    item("Latency p95", b.latency_p95, c.latency_p95, v => num(v), true, " ms"),
+    item("Tool calls per run", b.tool_calls_mean, c.tool_calls_mean, v => num(v, 1), true))));
+})();
+
+/* ---------------- blame ---------------- */
+(function blame() {
+  const B = D.blame;
+  const card = h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Why it regressed"),
+    h("span", {class: "sub"}, B ? (B.method === "counterfactual" ? `counterfactual replay · ${B.reproduced} of ${B.regressed_cases} regressions reproduced` : "first divergence (heuristic: no replay)") : "")));
+  const bd = h("div", {class: "bd"});
+  if (!B || !B.sites || !B.sites.length) {
+    bd.append(h("div", {class: "empty-state"}, B ? B.headline : "Run `calibragate blame` to attribute the regression to a step."));
+  } else {
+    bd.append(h("p", {class: "blame-head"}, B.headline));
+    const max = Math.max(1, B.reproduced || B.regressed_cases);
+    const list = h("div", {class: "bars"});
+    B.sites.filter(x => x.root_cause || x.fixed).slice(0, 7).forEach(st => {
+      const rc = st.root_cause ?? st.fixed, suff = st.fixed;
+      list.append(h("div", {class: "bar"},
+        h("div", {class: "n", title: st.site}, h("span", {class: `tag ${st.kind || "restore"}`}, st.kind === "remove" ? "remove" : st.kind === "joint" ? "joint" : "restore"), " ", h("b", {}, short(st.site))),
+        h("div", {class: "track"}, h("div", {class: "fill suff", style: `width:${100 * suff / max}%`}), h("div", {class: "fill", style: `width:${100 * rc / max}%`})),
+        h("div", {class: "v"}, `${rc} root cause · ${suff} sufficient`)));
+    });
+    bd.append(list);
+    bd.append(h("div", {class: "note"},
+      "Each regressed case is replayed with the PR's code while one step is forced back to main's output (", h("b", {}, "restore"), ") or skipped (", h("b", {}, "remove"), ", for steps the PR added). ",
+      "Solid: the step is the earliest intervention that turns the failure into a pass (root cause). Hatched: the intervention is sufficient but not the earliest. Patching the final answer always 'works', so output-proximal steps are tried last."));
+  }
+  card.append(bd);
+  app.append(h("section", {id: "blame"}, card));
+})();
+
+/* ---------------- judge + contract ---------------- */
+(function judgeAndContract() {
+  const J = D.judge, q = J.calibration.quality;
+  const jcard = h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Can the judge be trusted?"), h("span", {class: "sub mono"}, `fingerprint ${J.fingerprint}`)));
+  const bd = h("div", {class: "bd"});
+  const rows = [];
+  const qrow = (name, x) => x ? h("tr", {}, h("td", {}, name), h("td", {class: "num"}, `${x.m1}/${x.m0}`), h("td", {class: "num"}, pct(x.q1, 0)), h("td", {class: "num"}, pct(x.q0, 0)),
+    h("td", {class: "num"}, isNaN(x.youden) ? "–" : x.youden.toFixed(2)), h("td", {class: "num"}, isNaN(x.kappa) ? "–" : x.kappa.toFixed(2))) : null;
+  rows.push(qrow(`Calibration set (${J.calibration.status})`, q));
+  rows.push(qrow("Labels on main's outputs", J.sample_quality.base));
+  rows.push(qrow("Labels on the PR's outputs", J.sample_quality.cand));
+  bd.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Measured on"), h("th", {class: "num"}, "pos/neg"), h("th", {class: "num"}, "Sensitivity"), h("th", {class: "num"}, "Specificity"), h("th", {class: "num"}, "Youden J"), h("th", {class: "num"}, "κ"))), h("tbody", {}, rows.filter(Boolean))));
+  const dj = J.sample_quality.delta_j;
+  if (dj) bd.append(h("div", {class: "note"}, `ΔJ between versions: ${dj.delta >= 0 ? "+" : "−"}${Math.abs(dj.delta).toFixed(2)} (95% CI ${dj.lo.toFixed(2)} to ${dj.hi.toFixed(2)}). `,
+    "A judge that is more lenient on one version biases any correction that reuses one calibration set for both; per-version PPI++ does not assume otherwise."));
+  bd.append(h("div", {class: "checks", style: "margin-top:12px"}, J.checks.map(c => h("div", {class: `check ${c.status}`}, h("span", {class: "id"}, c.id), h("span", {}, c.message)))));
+  bd.append(h("div", {class: "note"}, `${J.labels.base + J.labels.cand} human labels were drawn from these two runs by Neyman-allocated Poisson sampling (inverse-probability weighted), labelled blind to version and judge verdict.`));
+  jcard.append(bd);
+
+  const C = D.contract;
+  const ccard = h("div", {class: "card", id: "contract"}, h("div", {class: "hd"}, h("h2", {}, "Behavioural contract"), h("span", {class: "sub"}, C.present ? "mined from main's passing runs" : "no contract")));
+  const cb = h("div", {class: "bd"});
+  if (!C.present) cb.append(h("div", {class: "empty-state"}, "Mine one with `calibragate mine baseline.jsonl`."));
+  else {
+    const rules = new Set([...Object.keys(C.base.by_rule || {}), ...Object.keys(C.cand.by_rule || {})]);
+    const cnt = (x, r) => { const v = (x.by_rule || {})[r] || {}; return (v.error || 0) + (v.warn || 0); };
+    const sev = r => { const v = {...((C.base.by_rule || {})[r] || {}), ...((C.cand.by_rule || {})[r] || {})}; return v.error ? "error" : "warn"; };
+    cb.append(h("p", {style: "margin:0 0 10px"}, C.new_error_cases ? h("span", {class: "bad", style: "font-weight:600"}, `${C.new_error_cases} case(s) break error-level rules that held on main.`) : h("span", {class: "good", style: "font-weight:600"}, "No new error-level violations.")));
+    cb.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Rule"), h("th", {}, "Severity"), h("th", {class: "num"}, "main"), h("th", {class: "num"}, "PR"))),
+      h("tbody", {}, [...rules].sort().map(r => h("tr", {}, h("td", {class: "mono"}, r), h("td", {}, h("span", {class: `st ${sev(r) === "error" ? "regressed" : "flaky"}`}, sev(r))), h("td", {class: "num"}, cnt(C.base, r)), h("td", {class: `num ${cnt(C.cand, r) > cnt(C.base, r) ? "bad" : ""}`}, cnt(C.cand, r)))))));
+    const seen = new Set(), ex = (C.new_errors || []).filter(e => { const k = e.case_id + e.rule; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 4);
+    if (ex.length) cb.append(h("div", {class: "note"}, h("b", {}, "Examples: "), ex.map((e, i) => h("span", {}, i ? " · " : "", h("code", {}, e.case_id), ` ${e.message}`))));
+  }
+  ccard.append(cb);
+  app.append(h("section", {id: "judge", class: "grid g2"}, jcard, ccard));
+})();
+
+/* ---------------- cases + trace diff ---------------- */
+(function cases() {
+  const card = h("div", {class: "card"});
+  const counts = D.case_status || {};
+  const filters = [["all", "All", D.cases.length], ["regressed", "Regressed", counts.regressed || 0], ["improved", "Improved", counts.improved || 0], ["flaky", "Flaky", counts.flaky || 0], ["contract", "Contract", D.cases.filter(c => c.new_errors).length], ["same_fail", "Both fail", counts.same_fail || 0]];
+  let active = (counts.regressed ? "regressed" : "all"), query = "";
+  const fwrap = h("div", {class: "filters"});
+  const search = h("input", {class: "search", type: "search", placeholder: "Search cases…", oninput: e => { query = e.target.value.toLowerCase(); draw(); }});
+  filters.forEach(([k, name, n]) => fwrap.append(h("button", {class: "fchip", "aria-pressed": String(k === active), onclick: e => { active = k; fwrap.querySelectorAll(".fchip").forEach(b => b.setAttribute("aria-pressed", "false")); e.currentTarget.setAttribute("aria-pressed", "true"); draw(); }}, name, h("span", {class: "c"}, n))));
+  fwrap.append(search);
+  card.append(h("div", {class: "hd"}, h("h2", {}, "Cases"), h("span", {class: "sub"}, h("span", {class: "pips", style: "margin-right:6px"}, h("span", {class: "pip p"}), h("span", {class: "pip f"}), h("span", {class: "pip p h"})), "one square per repeat: judge pass / fail / human-labelled · click a case to diff its traces")), h("div", {class: "bd", style: "padding-bottom:10px"}, fwrap));
+  const tbody = h("tbody", {});
+  const table = h("table", {class: "cases"}, h("thead", {}, h("tr", {}, h("th", {}, "Case"), h("th", {}, "Status"), h("th", {}, "Input"), h("th", {}, "main"), h("th", {}, "PR"), h("th", {}, "Contract"), h("th", {}, "First divergence"))), tbody);
+  card.append(h("div", {class: "scroll"}, table));
+  const viewer = h("div", {id: "viewer"});
+  card.append(viewer);
+  const pips = arr => h("span", {class: "pips"}, arr.map(v => h("span", {class: `pip ${v.pass ? "p" : "f"} ${v.human != null ? "h" : ""}`, title: `repeat ${v.repeat}: judge ${v.pass ? "pass" : "fail"}${v.human != null ? ` · human ${v.human ? "pass" : "fail"}` : ""} — ${v.reason || ""}`})));
+  let selected = null;
+  function draw() {
+    tbody.innerHTML = "";
+    const rows = D.cases.filter(c => (active === "all" || (active === "contract" ? c.new_errors : c.status === active)) && (!query || (c.case_id + " " + c.input).toLowerCase().includes(query)));
+    rows.forEach(c => {
+      const tr = h("tr", {class: `row ${selected === c.case_id ? "sel" : ""}`, onclick: () => { selected = c.case_id; draw(); showTrace(c); }},
+        h("td", {class: "mono"}, c.case_id), h("td", {}, h("span", {class: `st ${c.status}`}, c.status.replace("_", " "))),
+        h("td", {class: "inp", title: c.input}, c.input), h("td", {}, pips(c.base.verdicts)), h("td", {}, pips(c.cand.verdicts)),
+        h("td", {}, c.new_errors ? h("span", {class: "bad mono"}, `${c.new_errors} new`) : h("span", {class: "neutral"}, "–")),
+        h("td", {class: "mono", style: "color:var(--muted)"}, c.first_divergence ? short(c.first_divergence) : "–"));
+      tbody.append(tr);
+    });
+    if (!rows.length) tbody.append(h("tr", {}, h("td", {colspan: 7, class: "empty-state"}, "No cases match.")));
+  }
+  draw();
+  app.append(h("section", {id: "cases"}, card));
+  const first = D.cases.find(c => c.status === "regressed" && D.traces[c.case_id]);
+  if (first) { selected = first.case_id; draw(); showTrace(first); }
+
+  function showTrace(c) {
+    viewer.innerHTML = "";
+    const T = D.traces[c.case_id];
+    if (!T) { viewer.append(h("div", {class: "empty-state"}, "Trace not embedded for this case (unchanged passing cases are omitted to keep the report small).")); return; }
+    const bmap = Object.fromEntries(T.base.spans.map(x => [x.id, x])), cmap = Object.fromEntries(T.cand.spans.map(x => [x.id, x]));
+    const blameCase = D.blame && (D.blame.cases || []).find(x => x.case_id === c.case_id);
+    const rcAddr = blameCase && blameCase.root_cause && blameCase.root_cause.address;
+    const span = Math.max(T.base.latency, T.cand.latency, 1);
+    const head = h("div", {class: "pad", style: "border-top:1px solid var(--line)"},
+      h("div", {class: "trow"}, h("span", {class: "kicker"}, "Trace diff"), h("code", {}, c.case_id), h("span", {class: "pill"}, `main repeat ${T.base.repeat}: ${num(T.base.latency)} ms · ${num(T.base.tokens)} tok`), h("span", {class: "pill"}, `PR repeat ${T.cand.repeat}: ${num(T.cand.latency)} ms · ${num(T.cand.tokens)} tok`),
+        blameCase && blameCase.root_cause ? h("span", {class: "rc"}, `ROOT CAUSE: ${blameCase.root_cause.kind === "remove" ? "added step " : ""}${short(blameCase.root_cause.site)}`) : null),
+      h("div", {style: "margin-top:8px;font-size:13px"}, h("b", {}, "Input: "), c.input), c.expected ? h("div", {style: "font-size:13px;color:var(--muted)"}, h("b", {}, "Reference: "), c.expected) : null);
+    viewer.append(head);
+    const grid = h("div", {class: "diff"});
+    grid.append(h("div", {class: "h"}, `main · ${D.base.label}`), h("div", {class: "h"}), h("div", {class: "h"}, `PR · ${D.cand.label}`));
+    const opCls = op => op === "chat" ? "chat" : op === "execute_tool" ? "tool" : (op === "invoke_agent" || op === "plan") ? "agent" : "";
+    const opName = op => ({chat: "llm", execute_tool: "tool", invoke_agent: "agent", invoke_workflow: "run", plan: "step"})[op] || op;
+    const cell = (sp, depth, total) => {
+      if (!sp) return h("div", {class: "cell empty"});
+      const lbl = sp.label.split(":").slice(1).join(":");
+      const left = 10 + 100 * sp.start / total * 0.9, width = Math.max(0.6, 100 * (sp.end - sp.start) / total * 0.9);
+      return h("div", {class: "cell", title: `${sp.name} · ${num(sp.end - sp.start)} ms`},
+        h("span", {style: `width:${depth * 14}px;flex:0 0 ${depth * 14}px`}), h("span", {class: `op ${opCls(sp.op)}`}, opName(sp.op)), h("span", {class: "nm"}, lbl),
+        sp.status === "error" ? h("span", {class: "err"}, "✕") : null, sp.attrs["calibragate.fault"] ? h("span", {class: "err"}, "fault") : null,
+        h("span", {class: "tl", style: `left:${left}%;width:${width}%;background:${sp.status === "error" ? "var(--fail)" : "#C9CCC1"}`}));
+    };
+    const detail = h("div", {class: "detail"});
+    let selRow = null;
+    T.pairs.forEach((p, i) => {
+      const b = p.b ? bmap[p.b] : null, cc = p.c ? cmap[p.c] : null;
+      const isRc = rcAddr && p.addr === rcAddr;
+      const els = [cell(b, p.depth, span), h("div", {class: "mid"}, h("div", {class: `badge ${p.status}`, title: p.status}, {same: "=", changed: "≠", added: "+", removed: "−"}[p.status])), cell(cc, p.depth, span)];
+      if (isRc) els[2].append(h("span", {class: "rc"}, "ROOT CAUSE"));
+      const pick = () => { if (selRow) selRow.forEach(e => e.classList.remove("rsel")); selRow = els; els.forEach(e => e.classList.add("rsel")); showDetail(b, cc, p); };
+      els.forEach(e => { e.addEventListener("click", pick); e.addEventListener("mouseenter", () => els.forEach(x => x.classList.add("row-hover"))); e.addEventListener("mouseleave", () => els.forEach(x => x.classList.remove("row-hover"))); });
+      grid.append(...els);
+      if ((isRc || (!rcAddr && p.status !== "same" && p.depth > 0)) && !selRow) setTimeout(pick, 0);
+    });
+    viewer.append(h("div", {style: "max-height:420px;overflow:auto;border-top:1px solid var(--line)"}, grid), detail);
+    function showDetail(b, cc, p) {
+      detail.innerHTML = "";
+      const attrs = sp => h("div", {class: "attrs"}, Object.entries(sp.attrs).map(([k, v]) => h("span", {class: k === "calibragate.fault" ? "fault" : ""}, `${k.replace("gen_ai.", "").replace("calibragate.", "")}=${v}`)), h("span", {}, `${num(sp.end - sp.start)} ms`));
+      const io = (title, a, bb, side) => { const pre = h("pre", {}); if (a != null && bb != null && a !== bb) pre.innerHTML = wordDiff(a, bb, side); else pre.textContent = (side === "b" ? a : bb) ?? ""; return [h("h4", {}, title), pre]; };
+      detail.append(h("div", {class: "col"}, h("h4", {}, `main · ${p.label}`), b ? [attrs(b), ...io("input", b.input, cc && cc.input, "b"), ...io("output", b.output, cc && cc.output, "b")] : h("div", {class: "empty-state"}, "Not present on main: the PR added this step.")),
+        h("div", {class: "col"}, h("h4", {}, `PR · ${p.label}`), cc ? [attrs(cc), ...io("input", b && b.input, cc.input, "c"), ...io("output", b && b.output, cc.output, "c")] : h("div", {class: "empty-state"}, "Not present in the PR: this step was removed.")));
+    }
+  }
+})();
+
+function esc(t) { return String(t).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"})[c]); }
+function wordDiff(a, b, side) {
+  const A = String(a).split(/(\s+)/), B = String(b).split(/(\s+)/);
+  if (A.length * B.length > 2.5e6) return esc(side === "b" ? a : b);
+  const n = A.length, m = B.length, dp = Array.from({length: n + 1}, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  let i = 0, j = 0, out = "";
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out += esc(A[i]); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { if (side === "b") out += `<del>${esc(A[i])}</del>`; i++; }
+    else { if (side === "c") out += `<ins>${esc(B[j])}</ins>`; j++; }
+  }
+  while (i < n) { if (side === "b") out += `<del>${esc(A[i])}</del>`; i++; }
+  while (j < m) { if (side === "c") out += `<ins>${esc(B[j])}</ins>`; j++; }
+  return out;
+}
+
+/* ---------------- footer ---------------- */
+app.append(h("footer", {},
+  h("div", {class: "kicker", style: "margin-bottom:6px"}, "Method & reproducibility"),
+  h("div", {class: "refs"},
+    h("p", {}, "The estimand is the change in the true pass rate on the same cases (paired). Verdict: PASS if the lower 95% bound is above −margin, REGRESSION if the upper bound is below 0, otherwise INCONCLUSIVE."),
+    h("p", {}, "Rogan–Gladen bias correction with the adjusted interval of Lee et al., ", h("i", {}, "How to Correctly Report LLM-as-a-Judge Evaluations"), " (arXiv:2511.21140). Paired difference and shared-calibration risk: Fiedler, ", h("i", {}, "Bias and Uncertainty in LLM-as-a-Judge Estimation"), " (arXiv:2605.06939)."),
+    h("p", {}, "Prediction-powered inference: Angelopoulos et al. (2023), PPI++ (2024); active, inverse-probability-weighted labelling: Zrnic & Candès (2024)."),
+    h("p", {}, `Runs ${D.base.run_id} → ${D.cand.run_id} · judge fingerprint ${D.judge.fingerprint} · ${D.tool.name} ${D.tool.version}. Spans follow the OpenTelemetry GenAI semantic conventions.`))));
+</script>
+</body>
+</html>

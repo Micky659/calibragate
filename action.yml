@@ -1,0 +1,119 @@
+name: CalibraGate
+description: Statistically calibrated regression gate for AI agents. Compares two runs, posts a sticky PR comment and uploads an interactive HTML report.
+author: Akshat Kothari
+branding:
+  icon: activity
+  color: red
+
+inputs:
+  baseline:
+    description: Cassette of the base branch (JSONL or OTLP JSON)
+    required: true
+  candidate:
+    description: Cassette of the pull request
+    required: true
+  config:
+    description: Path to calibragate.yaml
+    default: calibragate.yaml
+  agent:
+    description: "module:function of the candidate agent; enables counterfactual blame (replayed offline)"
+    default: ""
+  cases:
+    description: Test cases file, needed with `agent`
+    default: ""
+  args:
+    description: Extra arguments for `calibragate eval`, e.g. "--margin 0.02 --fail-on-inconclusive"
+    default: ""
+  comment:
+    description: Post or update a sticky PR comment
+    default: "true"
+  version:
+    description: pip requirement to install, e.g. "calibragate==0.1.0" or a git URL
+    default: "calibragate"
+  python-version:
+    default: "3.12"
+
+outputs:
+  verdict:
+    description: PASS, REGRESSION or INCONCLUSIVE
+    value: ${{ steps.eval.outputs.verdict }}
+  delta:
+    description: Estimated change in true pass rate (fraction)
+    value: ${{ steps.eval.outputs.delta }}
+  exit-code:
+    value: ${{ steps.eval.outputs.exit_code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install CalibraGate
+      shell: bash
+      run: python -m pip install --quiet "${{ inputs.version }}"
+
+    - name: Evaluate
+      id: eval
+      shell: bash
+      env:
+        CG_BASELINE: ${{ inputs.baseline }}
+        CG_CANDIDATE: ${{ inputs.candidate }}
+        CG_CONFIG: ${{ inputs.config }}
+        CG_AGENT: ${{ inputs.agent }}
+        CG_CASES: ${{ inputs.cases }}
+        CG_ARGS: ${{ inputs.args }}
+      run: |
+        set +e
+        out="${RUNNER_TEMP}/calibragate"
+        mkdir -p "$out"
+        blame=()
+        if [ -n "$CG_AGENT" ]; then blame=(--agent "$CG_AGENT"); fi
+        if [ -n "$CG_CASES" ]; then blame+=(--cases "$CG_CASES"); fi
+        url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+        # shellcheck disable=SC2086
+        calibragate eval "$CG_BASELINE" "$CG_CANDIDATE" --config "$CG_CONFIG" --blame "${blame[@]}" \
+          --report "$out/report.html" --md "$out/summary.md" --json "$out/result.json" \
+          --report-url "$url" $CG_ARGS
+        code=$?
+        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$out/result.json" ]; then
+          python - "$out/result.json" >> "$GITHUB_OUTPUT" <<'PY'
+        import json, sys
+        r = json.load(open(sys.argv[1], encoding="utf-8"))
+        print(f"verdict={r['verdict']}")
+        print(f"delta={r['estimate']['delta']['estimate']:.4f}")
+        PY
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "dir=$out" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Upload report
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: calibragate-report
+        path: ${{ steps.eval.outputs.dir }}
+
+    - name: Sticky PR comment
+      if: inputs.comment == 'true' && github.event_name == 'pull_request' && steps.eval.outputs.verdict != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BODY_FILE: ${{ steps.eval.outputs.dir }}/summary.md
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        marker='<!-- calibragate:report -->'
+        id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
+          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n1)
+        if [ -n "$id" ]; then
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F body=@"$BODY_FILE" > /dev/null
+        else
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F body=@"$BODY_FILE" > /dev/null
+        fi
+
+    - name: Gate
+      shell: bash
+      run: exit ${{ steps.eval.outputs.exit_code }}

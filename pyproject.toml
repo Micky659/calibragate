@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "calibragate"
+version = "0.1.0"
+description = "Statistically honest CI gates for AI agents: OpenTelemetry GenAI cassettes, calibrated LLM judges, and counterfactual blame for regressions."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Akshat Kothari" }]
+requires-python = ">=3.10"
+keywords = ["llm", "agents", "evaluation", "opentelemetry", "llm-as-a-judge", "ci", "pytest"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Framework :: Pytest",
+  "Topic :: Software Development :: Testing",
+  "License :: OSI Approved :: MIT License",
+]
+dependencies = [
+  "numpy>=1.24",
+  "pyyaml>=6",
+  "rich>=13",
+  "httpx>=0.25",
+]
+
+[project.optional-dependencies]
+anthropic = ["anthropic>=2.20"]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+calibragate = "calibragate.cli:main"
+
+[project.entry-points.pytest11]
+calibragate = "calibragate.pytest_plugin"
+
+[tool.setuptools.packages.find]
+include = ["calibragate*"]
+
+[tool.setuptools.package-data]
+calibragate = ["report/*.html", "report/*.css", "report/*.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

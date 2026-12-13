@@ -1,0 +1,117 @@
+"""Build the complete demo: two recorded versions, a mined contract, a calibration set, sampled labels,
+counterfactual blame, and the report. Labels come from a simulated annotator (the ground-truth function)."""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .. import contract as contract_mod
+from ..blame import counterfactual_blame, judge_all
+from ..evaluate import Config, calibrate, evaluate
+from ..judge import Judge
+from ..labels import Label, append_labels, load_labels, sample_items
+from ..model import canonical_json
+from ..runner import record
+from . import agent as A
+
+CONFIG = """# CalibraGate configuration for the demo. Paths are relative to this file.
+title: "Acme support agent · PR #142 “Cut token cost ~30%”"
+judge:
+  type: python                       # the demo's simulated LLM judge; use `type: llm` for a real one
+  function: calibragate.demo.agent:grade
+  probes: {sample: 12, max_flip_rate: 0.10}
+gate:
+  margin: 0.03                       # non-inferiority margin: a drop under 3 points is tolerated
+  alpha: 0.05
+  floor: 0.80                        # the candidate's true pass rate must stay above 80%
+  method: auto                       # ppi when sampled labels exist, else rg, else raw
+  min_labels: 8
+  fail_on: [regression, contract, judge]
+  judge_health: {min_kappa: 0.6, min_youden: 0.4}
+contract: contract.yaml
+calibration: .calibragate/calibration.json
+labels: labels.jsonl
+judgments: .calibragate/judgments.jsonl
+pricing:                             # USD per million tokens
+  acme-large-4: {input: 3.0, output: 15.0}
+  acme-small-2: {input: 0.25, output: 1.25}
+"""
+
+
+def build_demo(out: str | Path, repeats: int = 3, label_budget: int = 48, calib_items: int = 90,
+               log: Callable[[str], None] = print) -> dict[str, Any]:
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    for stale in ("labels.jsonl", ".calibragate/judgments.jsonl", ".calibragate/calibration.json"):
+        p = out / stale
+        if p.exists():
+            p.unlink()
+    cases = A.make_cases()
+    (out / "cases.jsonl").write_text("\n".join(canonical_json(c) for c in cases) + "\n", encoding="utf-8")
+    (out / "calibragate.yaml").write_text(CONFIG, encoding="utf-8")
+    cfg = Config.load(out / "calibragate.yaml")
+
+    log(f"recording main (v1): {len(cases)} cases x {repeats} repeats")
+    base = record(A.support_v1, cases, "main", repeats)
+    base.meta.update(agent="calibragate.demo.agent:support_v1", git_branch="main", git_sha="9c1e4fa")
+    log("recording the pull request (v2)")
+    cand = record(A.support_v2, cases, "pr-142", repeats)
+    cand.meta.update(agent="calibragate.demo.agent:support_v2", git_branch="pr-142-cut-token-cost", git_sha="f3b7d20")
+    base.save(out / "baseline.jsonl")
+    cand.save(out / "candidate.jsonl")
+
+    judge = Judge(cfg.judge, cfg.judgments)
+    verdicts = judge_all(judge, [base, cand])
+
+    log("mining the behavioural contract from main's passing runs")
+    passed = {(t.case_id, t.repeat) for t in base.traces if verdicts[t.trace_id].passed}
+    contract = contract_mod.mine(base, passed)
+    Path(cfg.contract).write_text(contract_mod.dump(contract), encoding="utf-8")
+
+    log(f"simulated annotator labels {calib_items} historical items for calibration")
+    rng = random.Random(5)
+    items = rng.sample(base.traces, min(calib_items, len(base.traces)))
+    append_labels(cfg.labels, [Label(key=t.item_key, human=int(A.truth(t.input, t.output_text, t.expected)),
+                                     case_id=t.case_id, repeat=t.repeat, input=t.input, output=t.output_text,
+                                     expected=t.expected, by="simulated-annotator", ts=time.time()) for t in items])
+    calibrate(judge, load_labels(cfg.labels), cfg.calibration)
+
+    log(f"active sampling: {label_budget} items across both runs (Neyman allocation, blind)")
+    quality_doc = json.loads(Path(cfg.calibration).read_text(encoding="utf-8"))
+    from ..evaluate import _quality_from
+
+    queue = sample_items(base, cand, verdicts, label_budget, _quality_from(quality_doc), seed=42)
+    append_labels(cfg.labels, [Label(key=q["trace"].item_key,
+                                     human=int(A.truth(q["trace"].input, q["trace"].output_text, q["trace"].expected)),
+                                     case_id=q["trace"].case_id, repeat=q["trace"].repeat, run_id=q["run_id"],
+                                     pi=q["pi"], input=q["trace"].input, output=q["trace"].output_text,
+                                     expected=q["trace"].expected, by="simulated-annotator", ts=time.time())
+                               for q in queue])
+
+    log("counterfactual blame: replaying the PR with each changed step restored to main's output")
+    blame = counterfactual_blame(base, cand, A.support_v2, {c["id"]: c for c in cases}, judge, verdicts,
+                                 allow_live=True)
+
+    log("evaluating")
+    result = evaluate(base, cand, cfg, judge, load_labels(cfg.labels), blame=blame)
+    # ground truth is known in the demo: show it next to every estimator
+    truth = {}
+    for run, key in ((base, "base"), (cand, "cand")):
+        by = run.by_case()
+        rates = [sum(A.truth(t.input, t.output_text, t.expected) for t in ts) / len(ts) for ts in by.values()]
+        truth[key] = sum(rates) / len(rates)
+    result["ground_truth"] = {"base": truth["base"], "cand": truth["cand"], "delta": truth["cand"] - truth["base"],
+                              "note": "known only because the demo's annotator is simulated"}
+    (out / "result.json").write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+    from ..report import render_html, render_markdown
+
+    (out / "report.html").write_text(render_html(result), encoding="utf-8")
+    (out / "summary.md").write_text(render_markdown(result), encoding="utf-8")
+    log(f"done in {time.time() - t0:.1f}s")
+    return result
