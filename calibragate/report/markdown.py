@@ -42,6 +42,8 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
     what = "Judge pass rate" if r["method"] == "raw" else "True pass rate"
     lines.append(f"**{what} {_p(e['base']['estimate'])} → {_p(e['cand']['estimate'])} "
                  f"({_pts(e['delta']['estimate'])}, 95% CI {_pts(e['delta']['lo'])} to {_pts(e['delta']['hi'])})**  ")
+    if v != dec["verdict"]:  # quality alone would have given another verdict; the checks below override it
+        lines.append(f"Quality alone: **{dec['verdict']}**. The blocking checks below make it {v}.  ")
     lines.append(f"{dec['reason'][:1].upper()}{dec['reason'][1:]}. Method: {METHOD.get(r['method'], r['method'])}; margin {_p(r['margin'], 0)}; "
                  f"{r['cases_paired']} paired cases.")
     if r.get("blocking"):

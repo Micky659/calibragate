@@ -76,7 +76,7 @@ def heuristic_blame(base: RunSet, cand: RunSet, verdicts: dict[str, Verdict]) ->
     ranked = sorted(sites.values(), key=lambda s: -s["fixed"])
     for s in ranked:
         s["share"] = s["fixed"] / n if n else 0.0
-    head = (f"{ranked[0]['share']:.0%} of regressions first diverge at {ranked[0]['site']} (heuristic: no "
+    head = (f"{ranked[0]['share']:.0%} of regressions first diverge at {short_site(ranked[0]['site'])} (heuristic: no "
             "interventions were run)") if ranked else "no regressed cases"
     return {"method": "first-divergence", "regressed_cases": n, "reproduced": n, "unresolved": 0,
             "sites": ranked, "cases": cases, "headline": head}

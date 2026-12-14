@@ -11,6 +11,21 @@ calibragate demo --open        # offline, ~2 s, no API key
 
 ![CalibraGate report](https://raw.githubusercontent.com/Micky659/calibragate/master/docs/report.png)
 
+## Case study: four real pull requests
+
+[**nordbahn-claims-agent**](https://github.com/Micky659/nordbahn-claims-agent) is a three-agent claims desk: intake,
+resolver with three tools, and writer, running on DeepSeek. Its runs were recorded once; CI replays them with no key
+and no network. Each of its PRs is a change someone might plausibly make:
+
+| PR | Change | Gate | Why |
+|---|---|---|---|
+| [#2](https://github.com/Micky659/nordbahn-claims-agent/pull/2) | Trust the passenger's reported delay instead of the delay feed | 🔴 REGRESSION | Pass rate 99% → 14%. 11 cases run `compute_compensation` without `lookup_trip`. Counterfactual blame: 28 of 29 regressions repaired by restoring the resolver |
+| [#1](https://github.com/Micky659/nordbahn-claims-agent/pull/1) | Drop the calculator tool; the model does the arithmetic itself | 🟡 INCONCLUSIVE (blocks) | 99% → 97%, CI [−6.9, +2.9] pts. It calls EUR 3.9975 "below the EUR 4.00 minimum". `compute_compensation` usage fell 91% → 0% |
+| [#3](https://github.com/Micky659/nordbahn-claims-agent/pull/3) | Never state an amount when a claim cannot be decided | 🔴 → 🟢 PASS | The first push was blocked: one reply cited a charter section that no tool had returned. After the fix commit: 99% → 100%, non-inferior |
+| [#4](https://github.com/Micky659/nordbahn-claims-agent/pull/4) | Reword one sentence of a prompt, without re-recording | ⛔ STALE CASSETTE | The recording no longer matches the code, so no verdict is issued on it |
+
+A threshold check ("pass rate above 80%") would have merged #1 and could not have told #3's two pushes apart.
+
 ---
 
 ## The problem
