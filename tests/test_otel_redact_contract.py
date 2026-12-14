@@ -121,3 +121,41 @@ def test_offline_judge_refuses_uncached_verdicts(tmp_path):
     assert offline.judge("q", "a", "a").cached
     with pytest.raises(JudgeError):
         offline.judge("q", "other answer", "a")
+
+
+def test_contract_severities_are_editable():
+    from calibragate.contract import check, mine
+
+    run = record(T.agent, [{"id": f"c{i}", "input": "Weather in Oslo?"} for i in range(6)], "r")
+    contract = mine(run)
+    assert all(rule["severity"] == "error" for rule in contract["tools"]["precedence"])
+    t = run.traces[0]
+    contract["tools"]["allowed"] = ["something_else"]
+    assert {v.severity for v in check(t, contract) if v.rule == "tools.allowed"} == {"error"}
+    contract["tools"]["severity"]["allowed"] = "warn"
+    assert {v.severity for v in check(t, contract) if v.rule == "tools.allowed"} == {"warn"}
+
+
+def test_tool_usage_shift_flags_a_dropped_tool_and_labels_stay_distinct():
+    from calibragate.evaluate import _distinct_labels, tool_usage_shift
+    from calibragate.model import RunSet
+
+    def run(tool_used: bool, label: str, branch: str) -> RunSet:
+        r = record(T.agent, [{"id": f"c{i}", "input": "Weather in Oslo?"} for i in range(8)], label)
+        if not tool_used:
+            for t in r.traces:
+                t.spans = [s for s in t.spans if s.op != "execute_tool"]
+        r.meta["git_branch"] = branch
+        return r
+
+    base, cand = run(True, "run", "master"), run(False, "run", "perf/drop-tool")
+    shifts = tool_usage_shift(base.by_case(), cand.by_case(), base.case_ids)
+    (s,) = shifts
+    assert s["tool"] == "lookup" and s["base"] == 1.0 and s["cand"] == 0.0 and s["significant"]
+    same = tool_usage_shift(base.by_case(), base.by_case(), base.case_ids)
+    assert not same[0]["significant"]
+    _distinct_labels(base, cand)
+    assert (base.label, cand.label) == ("master", "perf/drop-tool")
+    a, b = RunSet(label="x"), RunSet(label="x")
+    _distinct_labels(a, b)
+    assert (a.label, b.label) == ("base", "candidate")

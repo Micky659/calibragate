@@ -151,7 +151,7 @@ def mine(run: RunSet, passed: set[tuple[str, int]] | None = None, slack: float =
             if len(both) < max(3, n // 50):
                 continue
             if all(a in s and s.index(a) < s.index(b) for s in both):
-                precedence.append({"before": a, "after": b, "support": len(both)})
+                precedence.append({"before": a, "after": b, "support": len(both), "severity": "error"})
 
     arg_schemas = {}
     for x in tools:
@@ -182,9 +182,11 @@ def mine(run: RunSet, passed: set[tuple[str, int]] | None = None, slack: float =
             "required": required,
             "max_calls": max_calls,
             "transitions": graph,
-            "unknown_transition": "warn",
             "precedence": precedence,
             "arguments": arg_schemas,
+            # per-rule severity; precedence rules carry their own
+            "severity": {"allowed": "error", "required": "warn", "max_calls": "warn", "transitions": "warn",
+                         "arguments": "warn", "usage_shift": "warn"},
         },
         "output": {"schema": output_schema, "severity": "error"} if output_schema else None,
         "citations": citation,
@@ -235,22 +237,25 @@ def check(t: Trace, contract: dict[str, Any]) -> list[Violation]:
               f"{s.attributes.get('gen_ai.tool.name')} failed and the agent did not recover", s.label)
 
     tools = contract.get("tools") or {}
+    sev_of = {"allowed": "error", "required": "warn", "max_calls": "warn",
+              "transitions": tools.get("unknown_transition", "warn"), "arguments": "warn",
+              **(tools.get("severity") or {})}
     seq = _tool_seq(t)
     allowed = set(tools.get("allowed") or [])
     if allowed:
         for x in sorted(set(seq) - allowed):
-            v("tools.allowed", "error", f"called tool '{x}', which no passing run ever used", f"execute_tool:{x}")
+            v("tools.allowed", sev_of["allowed"], f"called tool '{x}', which no passing run ever used", f"execute_tool:{x}")
     for x in tools.get("required") or []:
         if x not in seq and not t.error:
-            v("tools.required", "warn", f"never called '{x}', which every passing run used", f"execute_tool:{x}")
+            v("tools.required", sev_of["required"], f"never called '{x}', which every passing run used", f"execute_tool:{x}")
     for x, limit in (tools.get("max_calls") or {}).items():
         if seq.count(x) > limit:
-            v("tools.max_calls", "warn", f"called '{x}' {seq.count(x)}x (passing runs: at most {limit}x)",
+            v("tools.max_calls", sev_of["max_calls"], f"called '{x}' {seq.count(x)}x (passing runs: at most {limit}x)",
               f"execute_tool:{x}")
     graph = tools.get("transitions") or {}
     if graph:
         path = [START, *seq, END]
-        sev = tools.get("unknown_transition", "warn")
+        sev = sev_of["transitions"]
         for a, b in zip(path, path[1:], strict=False):
             if a in graph and b not in (graph.get(a) or {}) and (a in allowed or a == START) and \
                     (b in allowed or b == END):
@@ -265,7 +270,7 @@ def check(t: Trace, contract: dict[str, Any]) -> list[Violation]:
             if s.attributes.get("gen_ai.tool.name") == x:
                 errs = validate(s.attributes.get("gen_ai.tool.call.arguments"), schema)
                 if errs:
-                    v("tools.arguments", "warn", f"{x}: {errs[0]}", s.label)
+                    v("tools.arguments", sev_of["arguments"], f"{x}: {errs[0]}", s.label)
                     break
 
     out_rule = contract.get("output") or {}

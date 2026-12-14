@@ -397,7 +397,8 @@ def _print_result(r: dict[str, Any]) -> None:
     v = r["verdict"]
     e = r["estimate"]
     color = COLORS.get(v, "white")
-    body = (f"[bold {color}]{v}[/]  ·  true pass rate {e['base']['estimate']:.1%} → {e['cand']['estimate']:.1%}  "
+    what = "judge pass rate" if r["method"] == "raw" else "true pass rate"
+    body = (f"[bold {color}]{v}[/]  ·  {what} {e['base']['estimate']:.1%} → {e['cand']['estimate']:.1%}  "
             f"(Δ {100 * e['delta']['estimate']:+.1f} pts, 95% CI {100 * e['delta']['lo']:+.1f} to {100 * e['delta']['hi']:+.1f})\n"
             f"{r['decision']['reason']}\n[dim]method: {r['method']} — {r['method_reason']}[/]")
     for b in r.get("blocking") or []:

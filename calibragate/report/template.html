@@ -272,7 +272,7 @@ function forest() {
     h("div", {class: "word"}, V),
     h("div", {class: "reason"}, dec.reason),
     h("div", {class: "big"}, pts(est.delta.estimate), h("small", {}, "pts")),
-    h("div", {class: "ci"}, `95% CI [${pts(est.delta.lo)}, ${pts(est.delta.hi)}] · true pass rate ${pct(est.base.estimate)} → ${pct(est.cand.estimate)}`),
+    h("div", {class: "ci"}, `95% CI [${pts(est.delta.lo)}, ${pts(est.delta.hi)}] · ${D.method === "raw" ? "judge" : "true"} pass rate ${pct(est.base.estimate)} → ${pct(est.cand.estimate)}`),
     h("div", {class: "meth"}, METHOD[D.method] || D.method));
   const right = h("div", {class: "plot"},
     h("div", {class: "t"}, h("h2", {}, "Change in true pass rate, by estimator"), h("span", {class: "sub"}, `non-inferiority margin ${pct(D.margin, 0)}`)),
@@ -302,7 +302,7 @@ function forest() {
       h("div", {class: "v"}, fmt(to), unit, " ", h("span", {class: "from"}, `from ${fmt(from)}${unit}`)),
       h("div", {class: `d ${cls}`}, r == null ? "–" : `${r >= 0 ? "+" : "−"}${Math.abs(100 * r).toFixed(0)}%`));
   };
-  const pass = h("div", {class: "kpi"}, h("div", {class: "l"}, "True pass rate (calibrated)"),
+  const pass = h("div", {class: "kpi"}, h("div", {class: "l"}, D.method === "raw" ? "Pass rate (judge, uncalibrated)" : "True pass rate (calibrated)"),
     h("div", {class: "v"}, pct(e.cand.estimate), " ", h("span", {class: "from"}, `from ${pct(e.base.estimate)}`)),
     h("div", {class: `d ${e.delta.estimate < -D.margin ? "bad" : "neutral"}`}, `${pts(e.delta.estimate)} pts`));
   app.append(h("section", {}, h("div", {class: "card kpis"}, pass,
@@ -372,6 +372,14 @@ function forest() {
       h("tbody", {}, [...rules].sort().map(r => h("tr", {}, h("td", {class: "mono"}, r), h("td", {}, h("span", {class: `st ${sev(r) === "error" ? "regressed" : "flaky"}`}, sev(r))), h("td", {class: "num"}, cnt(C.base, r)), h("td", {class: `num ${cnt(C.cand, r) > cnt(C.base, r) ? "bad" : ""}`}, cnt(C.cand, r)))))));
     const seen = new Set(), ex = (C.new_errors || []).filter(e => { const k = e.case_id + e.rule; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 4);
     if (ex.length) cb.append(h("div", {class: "note"}, h("b", {}, "Examples: "), ex.map((e, i) => h("span", {}, i ? " · " : "", h("code", {}, e.case_id), ` ${e.message}`))));
+  }
+  const US = (C.usage_shift || {}).tools || [];
+  if (US.length) {
+    const pc = x => `${Math.round(x * 100)}%`;
+    cb.append(h("h3", {style: "margin:14px 0 6px;font-size:13px"}, "Tool usage ", h("span", {class: "sub"}, `share of runs that call each tool · shifts ≥ 20 pts with a CI excluding 0 are flagged (${C.usage_shift.severity})`)));
+    cb.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Tool"), h("th", {class: "num"}, "main"), h("th", {class: "num"}, "PR"), h("th", {class: "num"}, "Δ"))),
+      h("tbody", {}, US.map(x => h("tr", {}, h("td", {class: "mono"}, x.tool), h("td", {class: "num"}, pc(x.base)), h("td", {class: "num"}, pc(x.cand)),
+        h("td", {class: `num ${x.significant ? "bad" : ""}`}, `${x.delta > 0 ? "+" : ""}${Math.round(x.delta * 100)} pts${x.significant ? " ⚑" : ""}`))))));
   }
   ccard.append(cb);
   app.append(h("section", {id: "judge", class: "grid g2"}, jcard, ccard));

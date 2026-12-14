@@ -36,6 +36,7 @@ from .stats import (
     raw_arm,
     raw_delta,
     rg_delta,
+    z_value,
 )
 
 DEFAULT_PRICING = {  # USD per million tokens; override in calibragate.yaml
@@ -210,12 +211,47 @@ def trace_view(t: Trace) -> dict[str, Any]:
 # --------------------------------------------------------------------------------------------------------
 # Evaluate
 # --------------------------------------------------------------------------------------------------------
+def _distinct_labels(base: RunSet, cand: RunSet) -> None:
+    """Two recordings made with the same file name share a label; show their git branches instead."""
+    if base.label != cand.label:
+        return
+    b, c = base.meta.get("git_branch"), cand.meta.get("git_branch")
+    if b and c and b != c and "HEAD" not in (b, c):
+        base.label, cand.label = b, c
+    else:
+        base.label, cand.label = "base", "candidate"
+
+
+def tool_usage_shift(base_cases: dict[str, list[Trace]], cand_cases: dict[str, list[Trace]], paired: list[str],
+                     alpha: float = 0.05, min_shift: float = 0.2) -> list[dict[str, Any]]:
+    """Per tool, the share of runs that call it, before and after, compared case by case (repeats of a case are
+    one cluster). A shift counts when it is at least `min_shift` and its confidence interval excludes zero."""
+    tools = sorted({s.attributes.get("gen_ai.tool.name") or s.name for c in paired
+                    for t in base_cases[c] + cand_cases[c] for s in t.tool_calls()})
+    out = []
+    for tool in tools:
+        def share(traces: list[Trace], name: str = tool) -> float:
+            return float(np.mean([any((s.attributes.get("gen_ai.tool.name") or s.name) == name
+                                      for s in t.tool_calls()) for t in traces]))
+        b = np.array([share(base_cases[c]) for c in paired])
+        c_ = np.array([share(cand_cases[c]) for c in paired])
+        d = c_ - b
+        n = len(d)
+        half = float(z_value(alpha) * d.std(ddof=1) / np.sqrt(n)) if n > 1 and d.std() > 0 else 0.0
+        mean = float(d.mean())
+        out.append({"tool": tool, "base": float(b.mean()), "cand": float(c_.mean()), "delta": mean,
+                    "ci": [mean - half, mean + half],
+                    "significant": abs(mean) >= min_shift and (mean - half > 0 or mean + half < 0)})
+    return out
+
+
 def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None,
              labels: list[Label] | None = None, blame: dict[str, Any] | None = None,
              progress: Any = None) -> dict[str, Any]:
     gate = cfg.gate
     judge = judge or Judge(cfg.judge, cfg.judgments)
     labels = labels if labels is not None else load_labels(cfg.labels)
+    _distinct_labels(base, cand)
     base_cases, cand_cases = base.by_case(), cand.by_case()
     paired = [c for c in base.case_ids if c in cand_cases]
     only_base = [c for c in base.case_ids if c not in cand_cases]
@@ -383,6 +419,13 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         contract_part.update(base=contract_mod.summarize(viol_b), cand=contract_mod.summarize(viol_c),
                              new_errors=new_errors[:200], new_error_cases=len({e["case_id"] for e in new_errors}))
 
+    # 6b. behaviour shift: tools the agent stopped (or started) using, run-level and paired by case
+    shift_sev = ((contract_doc or {}).get("tools") or {}).get("severity", {}).get("usage_shift", "warn") \
+        if contract_doc else "warn"
+    shifts = tool_usage_shift(base_cases, cand_cases, paired, gate.alpha)
+    contract_part["usage_shift"] = {"severity": shift_sev, "tools": shifts}
+    shift_fail = [x for x in shifts if x["significant"]] if shift_sev == "error" else []
+
     # 7. cases
     cases_out = []
     traces_out: dict[str, Any] = {}
@@ -431,10 +474,13 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
     # 8. overall verdict
     blocking = []
     overall = decision.verdict
-    contract_fail = bool(new_errors) and "contract" in gate.fail_on
+    contract_fail = bool(new_errors or shift_fail) and "contract" in gate.fail_on
     if contract_fail:
-        blocking.append(f"{contract_part['new_error_cases']} case(s) break error-level contract rules that held on the "
-                        "baseline")
+        if new_errors:
+            blocking.append(f"{contract_part['new_error_cases']} case(s) break error-level contract rules that held on "
+                            "the baseline")
+        for x in shift_fail:
+            blocking.append(f"tool '{x['tool']}' usage shifted {x['base']:.0%} → {x['cand']:.0%} of runs")
         overall = "REGRESSION"
     judge_fail = [c for c in checks if c["status"] == "fail"]
     if judge_fail and "judge" in gate.fail_on:

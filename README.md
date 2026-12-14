@@ -112,8 +112,10 @@ The unit is the **case**: repeats are averaged, so a flaky case counts once. The
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev,anthropic]"
-ruff check . && pytest -q        # 37 tests, incl. coverage simulations for the estimators
+ruff check . && pytest -q        # 45 tests, incl. coverage simulations for the estimators
 ```
+
+Releases go to PyPI through Trusted Publishing; see [docs/PUBLISHING.md](https://github.com/Micky659/calibragate/blob/master/docs/PUBLISHING.md).
 
 The demo report is published to GitHub Pages by `.github/workflows/ci.yml`. Enable it under *Settings → Pages → Source: GitHub Actions*.
 

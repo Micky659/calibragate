@@ -39,7 +39,8 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
     e, dec, m = r["estimate"], r["decision"], r["metrics"]
     v = r["verdict"]
     lines = [MARKER, f"## {ICON.get(v, '')} CalibraGate: **{v}**", ""]
-    lines.append(f"**True pass rate {_p(e['base']['estimate'])} → {_p(e['cand']['estimate'])} "
+    what = "Judge pass rate" if r["method"] == "raw" else "True pass rate"
+    lines.append(f"**{what} {_p(e['base']['estimate'])} → {_p(e['cand']['estimate'])} "
                  f"({_pts(e['delta']['estimate'])}, 95% CI {_pts(e['delta']['lo'])} to {_pts(e['delta']['hi'])})**  ")
     lines.append(f"{dec['reason'][:1].upper()}{dec['reason'][1:]}. Method: {METHOD.get(r['method'], r['method'])}; margin {_p(r['margin'], 0)}; "
                  f"{r['cases_paired']} paired cases.")
@@ -50,11 +51,12 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
         lines += ["", f"_~{dec['needed_cases']} more cases{extra} would likely decide this._"]
     b, c = m["base"], m["cand"]
     ests = r["estimates"]
-    lines += ["", f"| | `{r['base']['label']}` | `{r['cand']['label']}` | change |", "|---|---:|---:|---:|",
-              f"| True pass rate (calibrated) | {_p(e['base']['estimate'])} | {_p(e['cand']['estimate'])} | "
-              f"{_pts(e['delta']['estimate'])} |",
-              f"| Judge pass rate (raw) | {_p(ests['raw_base']['estimate'])} | {_p(ests['raw_cand']['estimate'])} | "
-              f"{_pts(ests['raw_delta']['estimate'])} |",
+    rows = [f"| Pass rate (judge, uncalibrated) | {_p(ests['raw_base']['estimate'])} | "
+            f"{_p(ests['raw_cand']['estimate'])} | {_pts(ests['raw_delta']['estimate'])} |"]
+    if r["method"] != "raw":
+        rows.insert(0, f"| True pass rate (calibrated) | {_p(e['base']['estimate'])} | {_p(e['cand']['estimate'])} | "
+                       f"{_pts(e['delta']['estimate'])} |")
+    lines += ["", f"| | `{r['base']['label']}` | `{r['cand']['label']}` | change |", "|---|---:|---:|---:|", *rows,
               f"| Tokens per run | {b['tokens_mean']:,.0f} | {c['tokens_mean']:,.0f} | {_rel(b['tokens_mean'], c['tokens_mean'])} |",
               f"| Cost per 1k runs | ${1000 * b['cost_mean']:,.2f} | ${1000 * c['cost_mean']:,.2f} | "
               f"{_rel(b['cost_mean'], c['cost_mean'])} |",
@@ -69,6 +71,10 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
     cs = r.get("case_status") or {}
     lines += ["", f"Cases: {cs.get('regressed', 0)} regressed · {cs.get('improved', 0)} improved · "
                   f"{cs.get('flaky', 0)} flaky · {cs.get('same_fail', 0)} fail on both."]
+    for x in [x for x in ((r.get("contract") or {}).get("usage_shift") or {}).get("tools", []) if x["significant"]]:
+        verb = "stopped calling" if x["cand"] < 0.05 <= x["base"] else "started calling" if x["base"] < 0.05 <= x[
+            "cand"] else "changed how often it calls"
+        lines.append(f"Behaviour: the agent {verb} `{x['tool']}` ({x['base']:.0%} → {x['cand']:.0%} of runs).")
     details = []
     checks = r["judge"]["checks"]
     if checks:
@@ -84,6 +90,12 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
             details.append(f"- `{x['case_id']}` `{x['rule']}`: {x['message']}")
             if len(seen) >= 8:
                 break
+    shifts = [x for x in (con.get("usage_shift") or {}).get("tools", []) if x["significant"]]
+    if shifts:
+        sev = con["usage_shift"]["severity"]
+        details += ["", f"**Tool usage shift** ({sev})", ""]
+        details += [f"- `{x['tool']}` called in {x['base']:.0%} → {x['cand']:.0%} of runs "
+                    f"({_pts(x['delta'])}, 95% CI {_pts(x['ci'][0])} to {_pts(x['ci'][1])})" for x in shifts]
     regressed = [x for x in r["cases"] if x["status"] == "regressed"][:10]
     if regressed:
         details += ["", "**Regressed cases**", "", "| case | input | first divergence |", "|---|---|---|"]
