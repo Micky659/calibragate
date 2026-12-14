@@ -1,9 +1,14 @@
 # CalibraGate
 
+[![PyPI](https://img.shields.io/pypi/v/calibragate)](https://pypi.org/project/calibragate/)
+[![Python](https://img.shields.io/pypi/pyversions/calibragate)](https://pypi.org/project/calibragate/)
+[![CI](https://github.com/Micky659/calibragate/actions/workflows/ci.yml/badge.svg)](https://github.com/Micky659/calibragate/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Micky659/calibragate/blob/master/LICENSE)
+
 **A statistically sound CI gate for AI agents.** CalibraGate records agent runs as OpenTelemetry GenAI cassettes and replays them offline. It corrects the LLM judge's bias with a few blind human labels and decides `PASS`, `REGRESSION` or `INCONCLUSIVE` with a confidence interval. When an agent change does regress, it replays the regressed cases to find the step that caused it.
 
 ```bash
-pip install calibragate        # or: pip install -e .  from a clone
+pip install calibragate        # Python 3.10+
 calibragate demo --open        # offline, ~2 s, no API key
 ```
 
@@ -13,18 +18,24 @@ calibragate demo --open        # offline, ~2 s, no API key
 
 ## Case study: four real pull requests
 
-[**nordbahn-claims-agent**](https://github.com/Micky659/nordbahn-claims-agent) is a three-agent claims desk: intake,
-resolver with three tools, and writer, running on DeepSeek. Its runs were recorded once; CI replays them with no key
-and no network. Each of its PRs is a change someone might plausibly make:
+[**nordbahn-claims-agent**](https://github.com/Micky659/nordbahn-claims-agent) is a three-agent claims desk (intake,
+a resolver with three tools, and a writer) running on DeepSeek. Its runs were recorded once with real model calls;
+CI replays them with no key and no network. Each PR is a change someone might plausibly make, and each is gated by
+this package from PyPI:
 
 | PR | Change | Gate | Why |
 |---|---|---|---|
-| [#2](https://github.com/Micky659/nordbahn-claims-agent/pull/2) | Trust the passenger's reported delay instead of the delay feed | 🔴 REGRESSION | Pass rate 99% → 14%. 11 cases run `compute_compensation` without `lookup_trip`. Counterfactual blame: 28 of 29 regressions repaired by restoring the resolver |
-| [#1](https://github.com/Micky659/nordbahn-claims-agent/pull/1) | Drop the calculator tool; the model does the arithmetic itself | 🟡 INCONCLUSIVE (blocks) | 99% → 97%, CI [−6.9, +2.9] pts. It calls EUR 3.9975 "below the EUR 4.00 minimum". `compute_compensation` usage fell 91% → 0% |
-| [#3](https://github.com/Micky659/nordbahn-claims-agent/pull/3) | Never state an amount when a claim cannot be decided | 🔴 → 🟢 PASS | The first push was blocked: one reply cited a charter section that no tool had returned. After the fix commit: 99% → 100%, non-inferior |
+| [#2](https://github.com/Micky659/nordbahn-claims-agent/pull/2) | Trust the passenger's reported delay instead of the delay feed | 🔴 REGRESSION | True pass rate 99.2% → 20.2%, 95% CI [−95.8, −62.1] pts. 11 cases run `compute_compensation` without `lookup_trip`, breaking a mined precedence rule. Counterfactual blame: restoring the resolver repairs 28 of 29 regressions |
+| [#1](https://github.com/Micky659/nordbahn-claims-agent/pull/1) | Drop the calculator tool; the model does the arithmetic itself | 🟡 INCONCLUSIVE (blocks) | 99.2% → 96.0%, CI [−7.9, +1.6] pts: it can't rule out a drop beyond the 5-point margin, and estimates ~43 more cases would decide it. The model calls EUR 3.9975 "below the EUR 4.00 minimum". `compute_compensation` usage fell 91% → 0% |
+| [#3](https://github.com/Micky659/nordbahn-claims-agent/pull/3) | Never state an amount when a claim cannot be decided | 🔴 → 🟢 PASS | The first push was blocked: one reply cited a charter section that no tool had returned. After the fix commit: 99.2% → 100%, CI [−1.1, +2.8] pts, non-inferior |
 | [#4](https://github.com/Micky659/nordbahn-claims-agent/pull/4) | Reword one sentence of a prompt, without re-recording | ⛔ STALE CASSETTE | The recording no longer matches the code, so no verdict is issued on it |
 
-A threshold check ("pass rate above 80%") would have merged #1 and could not have told #3's two pushes apart.
+**Calibration.** 56 replies, drawn blind from all four runs, were labelled by a human. The DeepSeek judge agreed on
+55 (Cohen's κ 0.95, sensitivity 97.9%, specificity 100% with 95% CI 77–100%), and the numbers above are per-version
+PPI++ estimates corrected with those labels. All three quality verdicts matched the uncalibrated judge, which is
+what a judge this accurate should give. The difference is that its accuracy is now measured rather than assumed.
+
+A plain threshold ("pass rate above 80%") would have merged #1 and could not have told #3's two pushes apart.
 
 ---
 
@@ -86,12 +97,17 @@ Other commands: `calibrate` (judge vs. human labels), `blame`, `lint` (semconv c
 **3. In CI**, see [`examples/github-workflow.yml`](https://github.com/Micky659/calibragate/blob/master/examples/github-workflow.yml):
 
 ```yaml
-- uses: Micky659/calibragate@v0
+- uses: Micky659/calibragate@v0.2.0
   with:
     baseline: main.jsonl
     candidate: tests/cassettes/pr.jsonl
     agent: app.agent:run
 ```
+
+The Action installs `calibragate` from PyPI; pin it with `version: calibragate==0.2.0`. It posts a sticky PR comment
+and uploads the HTML report as an artifact. [nordbahn-claims-agent's workflow](https://github.com/Micky659/nordbahn-claims-agent/blob/master/.github/workflows/agent-gate.yml)
+is a complete example, including an offline gate (`offline: true`, the default) that judges only from a committed
+judgment cache.
 
 **4. Or in pytest:**
 
@@ -127,12 +143,12 @@ The unit is the **case**: repeats are averaged, so a flaky case counts once. The
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev,anthropic]"
-ruff check . && pytest -q        # 45 tests, incl. coverage simulations for the estimators
+ruff check . && pytest -q        # 47 tests, incl. coverage simulations for the estimators
 ```
 
-Releases go to PyPI through Trusted Publishing; see [docs/PUBLISHING.md](https://github.com/Micky659/calibragate/blob/master/docs/PUBLISHING.md).
+Published on [PyPI](https://pypi.org/project/calibragate/). Releases are built and uploaded by GitHub Actions through Trusted Publishing when a `v*` tag is pushed; see [docs/PUBLISHING.md](https://github.com/Micky659/calibragate/blob/master/docs/PUBLISHING.md).
 
-The demo report is published to GitHub Pages by `.github/workflows/ci.yml`. Enable it under *Settings → Pages → Source: GitHub Actions*.
+The [demo report](https://micky659.github.io/calibragate/) is rebuilt and published to GitHub Pages by `.github/workflows/ci.yml` on every push to `master`.
 
 ## References
 

@@ -21,7 +21,7 @@ jobs:
       # 2. The baseline comes from the main branch.
       - run: git fetch origin main && git show origin/main:tests/cassettes/pr.jsonl > main.jsonl
       # 3. Gate: sticky comment, report artifact, exit code.
-      - uses: Micky659/calibragate@v0
+      - uses: Micky659/calibragate@v0.2.0
         with:
           baseline: main.jsonl
           candidate: tests/cassettes/pr.jsonl
