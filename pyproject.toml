@@ -1,21 +1,33 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "calibragate"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Statistically honest CI gates for AI agents: OpenTelemetry GenAI cassettes, calibrated LLM judges, and counterfactual blame for regressions."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Akshat Kothari" }]
 requires-python = ">=3.10"
 keywords = ["llm", "agents", "evaluation", "opentelemetry", "llm-as-a-judge", "ci", "pytest"]
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Framework :: Pytest",
+  "Topic :: Software Development :: Quality Assurance",
   "Topic :: Software Development :: Testing",
-  "License :: OSI Approved :: MIT License",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
 ]
 dependencies = [
   "numpy>=1.24",
@@ -24,9 +36,16 @@ dependencies = [
   "httpx>=0.25",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Micky659/calibragate"
+Documentation = "https://github.com/Micky659/calibragate#readme"
+Repository = "https://github.com/Micky659/calibragate"
+Issues = "https://github.com/Micky659/calibragate/issues"
+"Demo report" = "https://micky659.github.io/calibragate/"
+
 [project.optional-dependencies]
 anthropic = ["anthropic>=2.20"]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "build>=1.2", "twine>=6"]
 
 [project.scripts]
 calibragate = "calibragate.cli:main"
@@ -34,11 +53,14 @@ calibragate = "calibragate.cli:main"
 [project.entry-points.pytest11]
 calibragate = "calibragate.pytest_plugin"
 
+[tool.setuptools.dynamic]
+version = { attr = "calibragate.__version__" }
+
 [tool.setuptools.packages.find]
 include = ["calibragate*"]
 
 [tool.setuptools.package-data]
-calibragate = ["report/*.html", "report/*.css", "report/*.js"]
+calibragate = ["report/*.html", "py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

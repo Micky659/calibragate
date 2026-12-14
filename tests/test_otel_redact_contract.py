@@ -81,3 +81,43 @@ def test_alignment_finds_the_changed_leaf():
     assert {p.status for p in pairs} <= {"same", "changed", "added", "removed"}
     fd = first_divergence(pairs)
     assert fd is not None and fd.label.startswith("chat")
+
+
+def test_label_csv_round_trip_survives_spreadsheet_quirks(tmp_path):
+    from calibragate.labels import export_csv, import_csv, load_labels
+
+    run = record(T.agent, [{"id": "c0", "input": {"q": "Weather in Oslo?"}, "expected": {"sky": "clear"}}], "r")
+    t = run.traces[0]
+    q = [{"run_id": run.run_id, "trace": t, "pi": 0.123456789}]
+    export_csv(q, tmp_path / "q.csv")
+    import csv
+
+    with open(tmp_path / "q.csv", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows[1][7] == f"k:{t.item_key}"
+    rows[1][5] = "1"  # the human fills the label column
+    with open(tmp_path / "q.csv", "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows(rows)
+    out = tmp_path / "labels.jsonl"
+    assert import_csv(tmp_path / "q.csv", out) == 1
+    assert import_csv(tmp_path / "q.csv", out) == 1  # imported twice ...
+    labs = load_labels(out)
+    assert len(labs) == 1  # ... counted once
+    lab = labs[0]
+    assert lab.key == t.item_key and lab.run_id == run.run_id and lab.human == 1
+    assert lab.input == {"q": "Weather in Oslo?"} and lab.expected == {"sky": "clear"}
+    assert abs(lab.pi - 0.123456789) < 1e-9
+
+
+def test_offline_judge_refuses_uncached_verdicts(tmp_path):
+    import pytest
+
+    from calibragate.judge import Judge, JudgeConfig, JudgeError
+
+    cfg = JudgeConfig(type="python", function="calibragate.demo.agent:grade")
+    online = Judge(cfg, tmp_path / "j.jsonl")
+    online.judge("q", "a", "a")
+    offline = Judge(cfg, tmp_path / "j.jsonl", offline=True)
+    assert offline.judge("q", "a", "a").cached
+    with pytest.raises(JudgeError):
+        offline.judge("q", "other answer", "a")

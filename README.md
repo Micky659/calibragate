@@ -7,9 +7,9 @@ pip install calibragate        # or: pip install -e .  from a clone
 calibragate demo --open        # offline, ~2 s, no API key
 ```
 
-[**Live demo report →**](https://micky659.github.io/calibragate/) · [Example PR comment](docs/pr-comment.md)
+[**Live demo report →**](https://micky659.github.io/calibragate/) · [Example PR comment](https://github.com/Micky659/calibragate/blob/master/docs/pr-comment.md)
 
-![CalibraGate report](docs/report.png)
+![CalibraGate report](https://raw.githubusercontent.com/Micky659/calibragate/master/docs/report.png)
 
 ---
 
@@ -53,7 +53,7 @@ def answer(messages: list[dict]) -> str: ...
 def run(question: str) -> str: ...
 ```
 
-A complete Claude tool-use agent is in [`examples/claude_agent`](examples/claude_agent).
+A complete Claude tool-use agent is in [`examples/claude_agent`](https://github.com/Micky659/calibragate/tree/master/examples/claude_agent).
 
 **2. Record, mine, label, gate:**
 
@@ -68,7 +68,7 @@ calibragate eval main.jsonl pr.jsonl --report report.html --agent app.agent:run 
 
 Other commands: `calibrate` (judge vs. human labels), `blame`, `lint` (semconv check), `redact` (secrets and PII), `import` / `export` (OTLP), `check` (contract) and `power` (how many cases you need).
 
-**3. In CI**, see [`examples/github-workflow.yml`](examples/github-workflow.yml):
+**3. In CI**, see [`examples/github-workflow.yml`](https://github.com/Micky659/calibragate/blob/master/examples/github-workflow.yml):
 
 ```yaml
 - uses: Micky659/calibragate@v0

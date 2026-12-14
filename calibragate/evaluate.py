@@ -60,6 +60,25 @@ class GateConfig:
     probes: bool = True
 
 
+def _gate_config(values: dict[str, Any], path: Any) -> GateConfig:
+    """Build the gate settings, rejecting unknown keys and values of the wrong type with a readable error."""
+    defaults = GateConfig()
+    out: dict[str, Any] = {}
+    for key, value in values.items():
+        if key not in GateConfig.__dataclass_fields__:
+            raise ValueError(f"{path}: unknown gate setting '{key}'")
+        default = getattr(defaults, key)
+        ok = (value is None and key == "floor") or (
+            isinstance(value, bool) if isinstance(default, bool) else
+            isinstance(value, (int, float)) and not isinstance(value, bool) if isinstance(default, (int, float))
+            or key == "floor" else isinstance(value, type(default)))
+        if not ok:
+            raise ValueError(f"{path}: gate.{key} should be {type(default).__name__ if default is not None else 'a number'}"
+                             f", got {value!r}")
+        out[key] = value
+    return GateConfig(**out)
+
+
 @dataclass
 class Config:
     judge: JudgeConfig = field(default_factory=JudgeConfig)
@@ -79,8 +98,7 @@ class Config:
         gate = dict(data.get("gate") or {})
         health = gate.pop("judge_health", {}) or {}
         gate.update({k: v for k, v in health.items() if k in ("min_kappa", "min_youden")})
-        cfg = cls(judge=JudgeConfig.from_dict(data.get("judge")),
-                  gate=GateConfig(**{k: v for k, v in gate.items() if k in GateConfig.__dataclass_fields__}),
+        cfg = cls(judge=JudgeConfig.from_dict(data.get("judge")), gate=_gate_config(gate, path),
                   pricing=data.get("pricing") or {}, title=data.get("title", ""))
         base_dir = Path(path).resolve().parent if path and Path(path).exists() else Path.cwd()
         for key in ("contract", "calibration", "labels", "judgments"):
@@ -99,16 +117,17 @@ class Config:
 def calibrate(judge: Judge, labels: list[Label], out: str | Path | None = None) -> dict[str, Any]:
     """Judge every calibration-labelled item and measure the judge against the humans."""
     usable = [lab for lab in labels if lab.output or lab.output == ""]
-    human, pred = [], []
+    human, pred, weights = [], [], []
     disagreements = []
     for lab in usable:
         v = judge.judge(lab.input, lab.output, lab.expected)
         human.append(lab.human)
         pred.append(int(v.passed))
+        weights.append(1.0 / lab.pi if lab.pi else 1.0)  # actively sampled labels count by inverse probability
         if int(v.passed) != lab.human:
             disagreements.append({"case_id": lab.case_id, "human": lab.human, "judge": int(v.passed),
                                   "reason": v.reason, "output": lab.output[:400]})
-    q = judge_quality(human, pred)
+    q = judge_quality(human, pred, weights=np.array(weights) if weights else None)
     doc = {"fingerprint": judge.fp, "judge": {"type": judge.config.type, "model": judge.config.model,
                                                "function": judge.config.function},
            "created": time.time(), "quality": q.as_dict(), "disagreements": disagreements[:50]}
@@ -230,17 +249,17 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                 # per item); calibration labels and labels from other runs never enter the PPI estimator
                 sample = [lab for lab in by_key.get(t.item_key, []) if lab.run_id == run.run_id and lab.pi
                           and lab.case_id == t.case_id and lab.repeat == t.repeat]
-                any_label = by_key.get(t.item_key, [])
                 if sample:
                     xi.append(1)
                     pi.append(float(sample[-1].pi or 1.0))
                     y.append(sample[-1].human)
+                    # judge accuracy on this version, inverse-probability weighted: the sample over-draws the
+                    # items the judge is likely to get wrong, so unweighted rates would be biased
+                    judged_pairs.append((sample[-1].human, int(v.passed), 1.0 / float(sample[-1].pi or 1.0)))
                 else:
                     xi.append(0)
                     pi.append(1.0)
                     y.append(0)
-                if any_label:
-                    judged_pairs.append((any_label[-1].human, int(v.passed)))
         data = ArmData(np.array(rows_case), np.array(f), np.array(xi), np.array(pi), np.array(y, dtype=float))
         sums = np.bincount(data.case, weights=data.f, minlength=n)
         counts = np.bincount(data.case, minlength=n)
@@ -317,8 +336,13 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
             checks.append({"id": "JUDGE_WEAK", "status": "warn",
                            "message": f"Youden's J lower bound {quality.youden_ci[0]:.2f} < {gate.min_youden:.2f}: "
                                       "corrections will have wide intervals"})
-    q_base_s = judge_quality(*zip(*base_pairs, strict=False)) if len(base_pairs) >= 6 else None
-    q_cand_s = judge_quality(*zip(*cand_pairs, strict=False)) if len(cand_pairs) >= 6 else None
+    def weighted_quality(pairs: list[tuple[int, int, float]]) -> JudgeQuality | None:
+        if len(pairs) < 6:
+            return None
+        h, j, w = zip(*pairs, strict=True)
+        return judge_quality(h, j, gate.alpha, weights=np.array(w))
+
+    q_base_s, q_cand_s = weighted_quality(base_pairs), weighted_quality(cand_pairs)
     dj = None
     if q_base_s and q_cand_s and q_base_s.m0 and q_base_s.m1 and q_cand_s.m0 and q_cand_s.m1:
         dj = delta_youden(q_base_s, q_cand_s, gate.alpha)

@@ -65,6 +65,7 @@ from .model import (
     Span,
     Trace,
     canonical_json,
+    json_default,
     messages,
     stable_hash,
     text_of,
@@ -143,7 +144,7 @@ class Session:
 
     # runtime state
     trace: Trace | None = None
-    stack: list[tuple[Span, str]] = field(default_factory=list)
+    _tokens: dict[str, Any] = field(default_factory=dict)
     child_counts: dict[str, Counter] = field(default_factory=dict)
     clock_ns: int = 0
     stats: Counter = field(default_factory=Counter)
@@ -224,7 +225,8 @@ class Session:
     # -- span lifecycle -----------------------------------------------------------------------------------
     def open(self, name: str, attributes: dict[str, Any], kind: str = "INTERNAL") -> tuple[Span, str]:
         assert self.trace is not None
-        parent, parent_addr = self.stack[-1] if self.stack else (None, "")
+        stack = _STACK.get()
+        parent, parent_addr = stack[-1] if stack else (None, "")
         span = Span(span_id=uuid.uuid4().hex[:16], trace_id=self.trace.trace_id,
                     parent_id=parent.span_id if parent else None, name=name, kind=kind,
                     start_ns=self.clock_ns, attributes=dict(attributes))
@@ -234,8 +236,13 @@ class Session:
         address = f"{parent_addr}/{span.label}#{k}" if parent_addr else f"{span.label}#{k}"
         self.trace.spans.append(span)
         self.trace.invalidate()
-        self.stack.append((span, address))
+        # the parent chain lives in a ContextVar, so concurrent asyncio tasks each nest under the right parent
+        self._tokens[span.span_id] = _STACK.set(stack + ((span, address),))
         return span, address
+
+    @property
+    def stack(self) -> tuple[tuple[Span, str], ...]:
+        return _STACK.get()
 
     def close(self, span: Span, elapsed_ns: int | None = None, real_start: float | None = None) -> None:
         if elapsed_ns is None:
@@ -244,10 +251,16 @@ class Session:
         # Children advanced the clock already; never move it backwards.
         self.clock_ns = max(self.clock_ns, span.start_ns + max(elapsed_ns, 0))
         span.end_ns = self.clock_ns
-        self.stack.pop()
+        token = self._tokens.pop(span.span_id, None)
+        if token is not None:
+            try:
+                _STACK.reset(token)
+            except ValueError:  # closed in another context (e.g. a callback); drop this span from the chain
+                _STACK.set(tuple(x for x in _STACK.get() if x[0] is not span))
 
 
 _SESSION: contextvars.ContextVar[Session | None] = contextvars.ContextVar("calibragate_session", default=None)
+_STACK: contextvars.ContextVar[tuple[tuple[Span, str], ...]] = contextvars.ContextVar("calibragate_stack", default=())
 
 
 def current_session() -> Session | None:
@@ -273,7 +286,7 @@ def _jsonable(value: Any) -> Any:
     try:
         # round-trip through JSON so replay returns exactly what a reloaded cassette holds; keep key order,
         # because agents often format tool results straight into prompts
-        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+        return json.loads(json.dumps(value, ensure_ascii=False, default=json_default))
     except (TypeError, ValueError):
         return str(value)
 
@@ -506,6 +519,21 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
                 span.attributes.setdefault(FINISH_REASONS, [value.finish_reason])
                 if value.model:
                     span.attributes.setdefault("gen_ai.response.model", value.model)
+            elif isinstance(value, dict) and isinstance(value.get("content", value.get("text")), str):
+                # a plain-dict response ({"content", "tool_calls", "finish_reason"}): map it to semconv parts
+                parts: list[dict[str, Any]] = []
+                text = value.get("content", value.get("text"))
+                if text:
+                    parts.append({"type": "text", "content": text})
+                for call in value.get("tool_calls") or []:
+                    if isinstance(call, dict):
+                        fn_ = call.get("function") if isinstance(call.get("function"), dict) else call
+                        parts.append({"type": "tool_call", "id": call.get("id"), "name": fn_.get("name"),
+                                      "arguments": fn_.get("arguments")})
+                span.attributes[OUTPUT_MESSAGES] = [{"role": "assistant", "parts": parts}]
+                reason = value.get("finish_reason") or value.get("stop_reason")
+                if reason:
+                    span.attributes.setdefault(FINISH_REASONS, [str(reason)])
             else:
                 span.attributes[OUTPUT_MESSAGES] = messages("assistant", value if isinstance(value, str)
                                                             else canonical_json(raw))
@@ -612,7 +640,8 @@ def run_case(agent_fn: Callable[[Any], Any], case: dict[str, Any], session: Sess
     trace = Trace(trace_id=uuid.uuid4().hex, case_id=case_id, repeat=repeat, input=case.get("input"),
                   expected=case.get("expected"), tags=list(case.get("tags") or []))
     session.trace = trace
-    session.stack = []
+    session._tokens = {}
+    stack_token = _STACK.set(())
     session.child_counts = {}
     session.clock_ns = 0
     session._rng = random.Random(int(stable_hash([session.seed, case_id, repeat], 8), 16))
@@ -644,6 +673,7 @@ def run_case(agent_fn: Callable[[Any], Any], case: dict[str, Any], session: Sess
             elapsed = session.clock_ns - root.start_ns  # replayed latency is simulated time
         session.close(root, elapsed, real_start)
         _SESSION.reset(token)
+        _STACK.reset(stack_token)
         session.trace = None
     trace.invalidate()
     if session.stats:

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .judge import load_callable
-from .model import RunSet
+from .model import RunSet, Trace
 from .sdk import Fault, Session, run_case
 
 
@@ -36,20 +36,35 @@ def resolve_agent(spec: str | Callable[[Any], Any]) -> Callable[[Any], Any]:
 
 def record(agent: str | Callable[[Any], Any], cases: list[dict[str, Any]], label: str, repeats: int = 1,
            faults: list[Fault] | None = None, progress: Callable[[int, int], None] | None = None,
-           seed: int = 0) -> RunSet:
-    """Run every case `repeats` times live and return the recorded run."""
+           seed: int = 0, workers: int = 1) -> RunSet:
+    """Run every case `repeats` times live and return the recorded run. `workers` > 1 runs cases in threads
+    (each run has its own session context); the agent's own code must then be thread-safe."""
     fn = resolve_agent(agent)
     run = RunSet(label=label, meta={**git_meta(), "agent": agent if isinstance(agent, str) else
                                     f"{fn.__module__}:{fn.__qualname__}", "repeats": repeats,
                                     "faults": [f.__dict__ for f in faults or []]})
-    total = len(cases) * repeats
-    k = 0
-    for case in cases:
-        for r in range(repeats):
-            run.traces.append(run_case(fn, case, Session(mode="live", faults=list(faults or []), seed=seed), repeat=r))
-            k += 1
+    jobs = [(case, r) for case in cases for r in range(repeats)]
+
+    def one(job: tuple[dict[str, Any], int]) -> Trace:
+        case, r = job
+        return run_case(fn, case, Session(mode="live", faults=list(faults or []), seed=seed), repeat=r)
+
+    results: list[Trace | None] = [None] * len(jobs)
+    if workers <= 1:
+        for k, job in enumerate(jobs):
+            results[k] = one(job)
             if progress:
-                progress(k, total)
+                progress(k + 1, len(jobs))
+    else:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(one, job): k for k, job in enumerate(jobs)}
+            for done, fut in enumerate(as_completed(futures), 1):
+                results[futures[fut]] = fut.result()
+                if progress:
+                    progress(done, len(jobs))
+    run.traces = [t for t in results if t is not None]  # case order, independent of completion order
     return run
 
 

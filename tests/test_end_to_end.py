@@ -63,3 +63,36 @@ def test_cli_replay_detects_stale_code(demo):
 
 def test_cli_power():
     assert main(["power", "--base", "0.9", "--drop", "0.1"]) == 0
+
+
+def test_offline_gate_uses_only_the_committed_judgment_cache(demo, tmp_path):
+    out, _ = demo
+    cfg = (out / "calibragate.yaml").read_text(encoding="utf-8")
+    import re
+
+    for key in ("contract", "calibration", "labels"):
+        cfg = re.sub(rf"(?m)^{key}: ", f"{key}: {out.as_posix()}/", cfg)
+    cfg = cfg.replace("judgments: .calibragate/judgments.jsonl", "judgments: cache/judgments.jsonl")
+    (tmp_path / "calibragate.yaml").write_text(cfg, encoding="utf-8")
+    runs = [str(out / "baseline.jsonl"), str(out / "candidate.jsonl")]
+    conf = ["--config", str(tmp_path / "calibragate.yaml")]
+    assert main(["eval", *runs, *conf, "--offline"]) == 2  # empty cache: a clean error, not a model call
+    assert main(["judge", *runs, *conf]) == 0
+    assert (tmp_path / "cache" / "judgments.jsonl").exists()
+    assert main(["eval", *runs, *conf, "--offline", "--json", str(tmp_path / "r.json")]) == 1
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["verdict"] == "REGRESSION"
+
+
+def test_blame_file_is_used_only_for_the_runs_it_was_computed_for(demo, tmp_path):
+    out, _ = demo
+    runs = [str(out / "baseline.jsonl"), str(out / "candidate.jsonl")]
+    conf = ["--config", str(out / "calibragate.yaml")]
+    assert main(["blame", *runs, *conf, "--agent", "calibragate.demo.agent:support_v2",
+                 "--json", str(tmp_path / "blame.json")]) == 0
+    assert main(["eval", *runs, *conf, "--blame-file", str(tmp_path / "blame.json"), "--no-probes",
+                 "--json", str(tmp_path / "r.json"), "--no-fail"]) == 0
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["blame"]["method"] == "counterfactual"
+    swapped = [runs[1], runs[0]]  # different runs: the stale blame file must be ignored
+    assert main(["eval", *swapped, *conf, "--blame-file", str(tmp_path / "blame.json"), "--no-probes",
+                 "--json", str(tmp_path / "r2.json"), "--no-fail"]) == 0
+    assert json.loads((tmp_path / "r2.json").read_text(encoding="utf-8")).get("blame") is None

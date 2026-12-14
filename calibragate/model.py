@@ -46,8 +46,17 @@ FAULT = "calibragate.fault"
 AGENTIC_OPS = ("invoke_agent", "invoke_workflow", "plan")
 
 
+def json_default(value: Any) -> str:
+    """Fallback for objects JSON cannot encode. Reprs with a memory address (clients, sessions) would make every
+    hash differ between runs, so those become their type name."""
+    text = str(value)
+    if " at 0x" in text or " object at " in text:
+        return f"<{type(value).__qualname__}>"
+    return text
+
+
 def canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=json_default)
 
 
 def stable_hash(value: Any, length: int = 16) -> str:
@@ -352,7 +361,7 @@ class RunSet:
             f.write(canonical_json({"format": FORMAT, "label": self.label, "meta": self.meta}) + "\n")
             for t in self.traces:
                 # not canonical_json: sorting keys would reorder tool results that agents format into prompts
-                f.write(json.dumps(t.to_dict(), ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
+                f.write(json.dumps(t.to_dict(), ensure_ascii=False, separators=(",", ":"), default=json_default) + "\n")
         return path
 
     @classmethod

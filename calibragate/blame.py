@@ -246,7 +246,8 @@ def counterfactual_blame(base: RunSet, cand: RunSet, agent_fn: Callable[[Any], A
         head = "No single-step intervention repaired the regressions."
     else:
         head = "No regression reproduced on replay."
-    return {"method": "counterfactual", "regressed_cases": len(regressed), "reproduced": reproduced,
+    return {"method": "counterfactual", "runs": {"base": base.run_id, "cand": cand.run_id},
+            "judge": judge.fp, "regressed_cases": len(regressed), "reproduced": reproduced,
             "unresolved": unresolved, "allow_live": allow_live, "sites": ranked, "agents": agent_list,
             "cases": case_out, "headline": head}
 

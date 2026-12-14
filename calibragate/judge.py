@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -115,8 +116,16 @@ def load_callable(spec: str) -> Callable[..., Any]:
 
 
 class Judge:
-    def __init__(self, config: JudgeConfig, cache_path: str | Path | None = ".calibragate/judgments.jsonl"):
+    """Verdicts are cached in a JSONL file that is meant to be committed with the cassettes, so CI can gate
+    without calling a model. With `offline=True` (or CALIBRAGATE_OFFLINE=1) a verdict missing from the cache is
+    an error instead of a model call."""
+
+    def __init__(self, config: JudgeConfig, cache_path: str | Path | None = ".calibragate/judgments.jsonl",
+                 offline: bool | None = None):
         self.config = config
+        self.offline = (os.environ.get("CALIBRAGATE_OFFLINE", "") not in ("", "0", "false")) if offline is None \
+            else offline
+        self.misses = 0
         self.fp = config.fingerprint()
         self.cache_path = Path(cache_path) if cache_path else None
         self._cache: dict[str, dict[str, Any]] = {}
@@ -131,17 +140,25 @@ class Judge:
         self._client: Any = None
 
     # -- public ----------------------------------------------------------------------------------------
-    def key(self, input: Any, output: str, expected: Any) -> str:
-        return stable_hash({"fp": self.fp, "input": input, "output": output, "expected": expected})
+    def key(self, input: Any, output: str, expected: Any, salt: str = "") -> str:
+        d = {"fp": self.fp, "input": input, "output": output, "expected": expected}
+        if salt:
+            d["salt"] = salt
+        return stable_hash(d)
 
-    def judge(self, input: Any, output: str, expected: Any = None, use_cache: bool = True) -> Verdict:
-        key = self.key(input, output, expected)
-        if use_cache and key in self._cache:
+    def judge(self, input: Any, output: str, expected: Any = None, salt: str = "") -> Verdict:
+        """`salt` asks for an independent, separately cached verdict on the same item (consistency probe)."""
+        key = self.key(input, output, expected, salt)
+        if key in self._cache:
             d = self._cache[key]
             return Verdict(bool(d["pass"]), float(d["score"]), d.get("reason", ""), cached=True)
+        if self.offline:
+            self.misses += 1
+            raise JudgeError("a verdict is not in the judgment cache and the judge is offline: run "
+                             "`calibragate judge <runs...>` with model access and commit the cache file "
+                             f"({self.cache_path})")
         verdict = self._judge(input, output, expected)
-        if use_cache:
-            self._store(key, verdict)
+        self._store(key, verdict)
         return verdict
 
     def judge_trace(self, t: Trace) -> Verdict:
@@ -173,11 +190,10 @@ class Judge:
                 return Verdict(ok, float(res.get("score", 1.0 if ok else 0.0)), str(res.get("reason", "")))
             raise JudgeError(f"judge function returned {type(res).__name__}; return bool, float or dict")
         votes = [self._llm_once(input, output, expected) for _ in range(max(1, self.config.samples))]
+        if len(votes) == 1:
+            return votes[0]
         passes = sum(v.passed for v in votes)
-        score = sum(v.score if v.passed else 1 - v.score for v in votes) / len(votes)
-        ok = passes * 2 > len(votes) if len(votes) > 1 else votes[0].passed
-        score = passes / len(votes) if len(votes) > 1 else (votes[0].score if ok else 1 - votes[0].score)
-        return Verdict(ok, max(0.0, min(1.0, score)), votes[0].reason)
+        return Verdict(passes * 2 > len(votes), passes / len(votes), votes[0].reason)
 
     def _prompt(self, input: Any, output: str, expected: Any) -> str:
         task = input if isinstance(input, str) else json.dumps(input, ensure_ascii=False)
@@ -235,12 +251,21 @@ class Judge:
         if self.config.temperature is not None:
             body["temperature"] = self.config.temperature
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-        try:
-            r = httpx.post(f"{base}/chat/completions", json=body, headers=headers, timeout=120)
-            r.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise JudgeError(f"judge endpoint failed: {exc}") from exc
-        return (r.json().get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        last: Exception | None = None
+        for attempt in range(4):
+            try:
+                r = httpx.post(f"{base}/chat/completions", json=body, headers=headers, timeout=120)
+                if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+                    time.sleep(2 ** attempt)
+                    continue
+                r.raise_for_status()
+                return (r.json().get("choices") or [{}])[0].get("message", {}).get("content") or ""
+            except (httpx.TransportError, httpx.TimeoutException) as exc:  # network blip: retry
+                last = exc
+                time.sleep(2 ** attempt)
+            except httpx.HTTPError as exc:
+                raise JudgeError(f"judge endpoint failed: {exc}") from exc
+        raise JudgeError(f"judge endpoint failed after retries: {last}")
 
 
 def parse_verdict(text: str) -> Verdict:
@@ -249,7 +274,7 @@ def parse_verdict(text: str) -> Verdict:
         try:
             d = json.loads(m.group(0))
             ok = str(d.get("verdict", "")).lower().startswith("pass")
-            conf = float(d.get("confidence", 0.8))
+            conf = min(1.0, max(0.0, float(d.get("confidence", 0.8))))
             return Verdict(ok, conf if ok else 1 - conf, str(d.get("reason", ""))[:300])
         except (ValueError, TypeError):
             pass
@@ -289,6 +314,7 @@ def run_probes(judge: Judge, traces: list[Trace], verdicts: dict[str, Verdict], 
     import random
 
     rng = random.Random(seed)
+    traces = sorted(traces, key=lambda t: (t.case_id, t.repeat))  # the sample depends on the set, not its order
     rep = ProbeReport(max_flip_rate=judge.config.max_flip_rate)
     k = judge.config.probe_sample
     failing = [t for t in traces if not t.error and not verdicts[t.trace_id].passed]
@@ -299,7 +325,8 @@ def run_probes(judge: Judge, traces: list[Trace], verdicts: dict[str, Verdict], 
     if judge.config.type == "llm":
         pool = [t for t in traces if not t.error]
         for t in rng.sample(pool, min(k, len(pool))):
-            v = judge.judge(t.input, t.output_text, t.expected, use_cache=False)
+            # an independent second verdict, cached under its own key so CI can replay the probe offline
+            v = judge.judge(t.input, t.output_text, t.expected, salt="consistency-probe")
             rep.consistency_n += 1
             rep.consistency_flips += int(v.passed != verdicts[t.trace_id].passed)
     return rep

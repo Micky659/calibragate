@@ -7,28 +7,31 @@ branding:
 
 inputs:
   baseline:
-    description: Cassette of the base branch (JSONL or OTLP JSON)
+    description: Cassette of the base branch (JSONL or OTLP JSON), relative to working-directory
     required: true
   candidate:
-    description: Cassette of the pull request
+    description: Cassette of the pull request, relative to working-directory
     required: true
   config:
-    description: Path to calibragate.yaml
+    description: Path to calibragate.yaml, relative to working-directory
     default: calibragate.yaml
-  agent:
-    description: "module:function of the candidate agent; enables counterfactual blame (replayed offline)"
+  working-directory:
+    description: Directory the paths above are relative to
+    default: "."
+  blame-file:
+    description: blame.json from `calibragate blame --json`, computed where models are reachable. Without it the report shows first-divergence (heuristic) blame.
     default: ""
-  cases:
-    description: Test cases file, needed with `agent`
-    default: ""
+  offline:
+    description: Judge only from the committed judgment cache; a missing verdict fails the step instead of calling a model
+    default: "true"
   args:
     description: Extra arguments for `calibragate eval`, e.g. "--margin 0.02 --fail-on-inconclusive"
     default: ""
   comment:
-    description: Post or update a sticky PR comment
+    description: Post or update a sticky PR comment (needs `pull-requests: write`)
     default: "true"
   version:
-    description: pip requirement to install, e.g. "calibragate==0.1.0" or a git URL
+    description: pip requirement to install, e.g. "calibragate==0.2.0" or "git+https://github.com/OWNER/calibragate@v0.2.0"
     default: "calibragate"
   python-version:
     default: "3.12"
@@ -52,28 +55,31 @@ runs:
 
     - name: Install CalibraGate
       shell: bash
-      run: python -m pip install --quiet "${{ inputs.version }}"
+      env:
+        CG_VERSION: ${{ inputs.version }}
+      run: python -m pip install --quiet "$CG_VERSION"
 
     - name: Evaluate
       id: eval
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         CG_BASELINE: ${{ inputs.baseline }}
         CG_CANDIDATE: ${{ inputs.candidate }}
         CG_CONFIG: ${{ inputs.config }}
-        CG_AGENT: ${{ inputs.agent }}
-        CG_CASES: ${{ inputs.cases }}
+        CG_BLAME: ${{ inputs.blame-file }}
+        CG_OFFLINE: ${{ inputs.offline }}
         CG_ARGS: ${{ inputs.args }}
       run: |
         set +e
         out="${RUNNER_TEMP}/calibragate"
         mkdir -p "$out"
-        blame=()
-        if [ -n "$CG_AGENT" ]; then blame=(--agent "$CG_AGENT"); fi
-        if [ -n "$CG_CASES" ]; then blame+=(--cases "$CG_CASES"); fi
+        extra=()
+        if [ -n "$CG_BLAME" ]; then extra+=(--blame-file "$CG_BLAME"); else extra+=(--blame); fi
+        if [ "$CG_OFFLINE" = "true" ]; then extra+=(--offline); fi
         url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
         # shellcheck disable=SC2086
-        calibragate eval "$CG_BASELINE" "$CG_CANDIDATE" --config "$CG_CONFIG" --blame "${blame[@]}" \
+        calibragate eval "$CG_BASELINE" "$CG_CANDIDATE" --config "$CG_CONFIG" "${extra[@]}" \
           --report "$out/report.html" --md "$out/summary.md" --json "$out/result.json" \
           --report-url "$url" $CG_ARGS
         code=$?
@@ -99,6 +105,7 @@ runs:
 
     - name: Sticky PR comment
       if: inputs.comment == 'true' && github.event_name == 'pull_request' && steps.eval.outputs.verdict != ''
+      continue-on-error: true  # fork PRs get a read-only token; the gate itself must not depend on commenting
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -116,4 +123,6 @@ runs:
 
     - name: Gate
       shell: bash
-      run: exit ${{ steps.eval.outputs.exit_code }}
+      env:
+        CODE: ${{ steps.eval.outputs.exit_code }}
+      run: exit "${CODE:-2}"

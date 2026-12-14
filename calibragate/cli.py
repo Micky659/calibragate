@@ -15,6 +15,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, T
 from rich.table import Table
 
 from . import __version__
+from .judge import JudgeError
 
 console = Console(stderr=True)
 COLORS = {"PASS": "green", "REGRESSION": "red", "INCONCLUSIVE": "magenta"}
@@ -36,6 +37,8 @@ def _cases(path: str | None) -> list[dict[str, Any]]:
 def _cfg(args: argparse.Namespace) -> Any:
     from .evaluate import Config
 
+    if args.config != "calibragate.yaml" and not Path(args.config).exists():
+        raise FileNotFoundError(f"config file not found: {args.config}")
     cfg = Config.load(args.config)
     for key in ("contract", "calibration", "labels"):
         if getattr(args, key, None):
@@ -82,7 +85,7 @@ def cmd_record(args: argparse.Namespace) -> int:
     prog, cb = _progress("recording")
     with prog:
         run = record(args.agent, cases, args.label or Path(args.out).stem, args.repeats, load_faults(args.faults),
-                     progress=cb)
+                     progress=cb, workers=args.workers)
     if not args.no_redact:
         r = Redactor()
         r.run(run)
@@ -308,6 +311,44 @@ def cmd_blame(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_blame(path: str, base: Any, cand: Any, judge: Any) -> dict[str, Any] | None:
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    runs = doc.get("runs") or {}
+    if runs.get("base") != base.run_id or runs.get("cand") != cand.run_id:
+        console.print(f"[yellow]! ignoring {path}: it was computed for different runs (re-run `calibragate blame`)[/]")
+        return None
+    if doc.get("judge") and doc["judge"] != judge.fp:
+        console.print(f"[yellow]! ignoring {path}: it was computed with a different judge[/]")
+        return None
+    return doc
+
+
+def cmd_judge(args: argparse.Namespace) -> int:
+    """Judge every trace (and the invariance probes `eval` will run) so CI can gate offline from the cache."""
+    from .judge import Judge, run_probes
+    from .model import RunSet
+
+    cfg = _cfg(args)
+    judge = Judge(cfg.judge, cfg.judgments)
+    total = passed = 0
+    for path in args.runs:
+        run = RunSet.load(path)
+        verdicts = {}
+        prog, cb = _progress(f"judging {Path(path).name}")
+        with prog:
+            for k, t in enumerate(run.traces):
+                verdicts[t.trace_id] = judge.judge_trace(t)
+                passed += verdicts[t.trace_id].passed
+                total += 1
+                cb(k + 1, len(run.traces))
+        if cfg.gate.probes and not args.no_probes:
+            rep = run_probes(judge, run.traces, verdicts)
+            console.print(f"  probes on {Path(path).name}: verbosity {rep.verbosity_flips}/{rep.verbosity_n} flipped, "
+                          f"consistency {rep.consistency_flips}/{rep.consistency_n} flipped")
+    console.print(f"[green]✓[/] {total} verdicts ({passed} pass), {judge.calls} new model call(s); cache: {cfg.judgments}")
+    return 0
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     from .evaluate import evaluate
     from .judge import Judge
@@ -316,8 +357,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
     cfg = _cfg(args)
     base, cand = RunSet.load(args.baseline, args.baseline_label), RunSet.load(args.candidate, args.candidate_label)
-    judge = Judge(cfg.judge, cfg.judgments)
-    blame = _blame(args, base, cand, judge) if (args.agent or args.blame) else None
+    judge = Judge(cfg.judge, cfg.judgments, offline=True if args.offline else None)
+    blame = None
+    if args.blame_file:
+        blame = _load_blame(args.blame_file, base, cand, judge)
+    elif args.agent or args.blame:
+        blame = _blame(args, base, cand, judge)
     prog, cb = _progress("judging")
     with prog:
         result = evaluate(base, cand, cfg, judge, blame=blame, progress=cb)
@@ -396,6 +441,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--repeats", type=int, default=3)
     sp.add_argument("--faults", help="YAML fault profile to inject into tool calls")
     sp.add_argument("--no-redact", action="store_true", help="skip secret/PII scrubbing")
+    sp.add_argument("--workers", type=int, default=1, help="run cases in parallel threads")
     sp.set_defaults(fn=cmd_record)
 
     sp = sub.add_parser("replay", help="re-run an agent against its cassette; fails if the cassette is stale")
@@ -487,6 +533,12 @@ def build_parser() -> argparse.ArgumentParser:
     config_args(sp)
     sp.set_defaults(fn=cmd_blame)
 
+    sp = sub.add_parser("judge", help="judge every trace of one or more runs and cache the verdicts")
+    sp.add_argument("runs", nargs="+")
+    sp.add_argument("--no-probes", action="store_true", help="skip the judge invariance probes")
+    config_args(sp)
+    sp.set_defaults(fn=cmd_judge)
+
     sp = sub.add_parser("eval", help="compare two runs and decide: PASS, REGRESSION or INCONCLUSIVE")
     sp.add_argument("baseline")
     sp.add_argument("candidate")
@@ -504,6 +556,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--labels")
     sp.add_argument("--calibration")
     sp.add_argument("--no-probes", action="store_true")
+    sp.add_argument("--offline", action="store_true",
+                    help="never call the judge model: every verdict must be in the committed judgment cache")
+    sp.add_argument("--blame-file", help="blame.json from `calibragate blame --json`, computed where models are "
+                                         "reachable; used only if it was computed for these exact runs")
     sp.add_argument("--fail-on-inconclusive", action="store_true")
     sp.add_argument("--no-fail", action="store_true", help="always exit 0 (report only)")
     blame_args(sp)
@@ -525,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.fn(args) or 0)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, JudgeError) as exc:
         console.print(f"[red]error:[/] {exc}")
         return 2
 

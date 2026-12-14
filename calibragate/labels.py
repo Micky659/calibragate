@@ -43,13 +43,18 @@ class Label:
 
 
 def load_labels(path: str | Path | None) -> list[Label]:
-    if not path:
+    """Labels in file order; a later label for the same item (same key, run, case and repeat) replaces an
+    earlier one, so re-importing a CSV or correcting a label never double-counts."""
+    if not path or not Path(path).exists():
         return []
-    out = []
+    latest: dict[tuple[str, str, str, int], Label] = {}
     for d in iter_jsonl(path):
         if d.get("human") in (0, 1):
-            out.append(Label(**{k: v for k, v in d.items() if k in Label.__dataclass_fields__}))
-    return out
+            lab = Label(**{k: v for k, v in d.items() if k in Label.__dataclass_fields__})
+            ident = (lab.key, lab.run_id, lab.case_id, lab.repeat) if lab.run_id else (lab.key, "", "", 0)
+            latest.pop(ident, None)
+            latest[ident] = lab
+    return list(latest.values())
 
 
 def append_labels(path: str | Path, labels: list[Label]) -> None:
@@ -117,6 +122,7 @@ def label_interactively(queue: list[dict[str, Any]], out_path: str | Path, show_
         if choice == "q":
             break
         if choice == "s":
+            console.print("[yellow]skipped: drawn items left unlabelled bias the estimate unless skips are random[/]")
             continue
         note = Prompt.ask("note (optional)", default="")
         append_labels(out_path, [Label(key=t.item_key, human=1 if choice == "p" else 0, case_id=t.case_id,
@@ -126,28 +132,53 @@ def label_interactively(queue: list[dict[str, Any]], out_path: str | Path, show_
     return done
 
 
+CSV_HUMAN = "human (1=pass,0=fail)"
+
+
+def _cell(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 def export_csv(queue: list[dict[str, Any]], path: str | Path) -> None:
-    with open(path, "w", newline="", encoding="utf-8") as f:
+    """A blind labelling sheet. Identifier columns carry a letter prefix so spreadsheet apps cannot turn a hex
+    hash such as 12e45678 into a number; the JSON columns keep structured inputs exact for the round trip."""
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:  # BOM: Excel opens UTF-8 correctly
         w = csv.writer(f)
-        w.writerow(["key", "run_id", "pi", "case_id", "repeat", "input", "reference", "response", "human (1=pass,0=fail)",
-                    "note"])
-        for item in queue:
+        w.writerow(["item", "case_id", "input", "reference", "response", CSV_HUMAN, "note",
+                    "key", "run_id", "pi", "repeat", "input_json", "expected_json"])
+        for i, item in enumerate(queue, 1):
             t: Trace = item["trace"]
-            w.writerow([t.item_key, item["run_id"], f"{item['pi']:.6f}", t.case_id, t.repeat,
-                        t.input if isinstance(t.input, str) else json.dumps(t.input),
-                        "" if t.expected is None else str(t.expected), t.output_text, "", ""])
+            w.writerow([i, t.case_id, _cell(t.input), "" if t.expected is None else _cell(t.expected),
+                        t.output_text or f"(no output) {t.error or ''}", "", "",
+                        f"k:{t.item_key}", f"r:{item['run_id']}", f"{item['pi']:.9f}", t.repeat,
+                        json.dumps(t.input, ensure_ascii=False), json.dumps(t.expected, ensure_ascii=False)])
+
+
+def _plain(row: dict[str, str], col: str, prefix: str) -> str:
+    v = (row.get(col) or "").strip()
+    return v[len(prefix):] if v.startswith(prefix) else v
+
+
+def _loads(row: dict[str, str], col: str, fallback: Any) -> Any:
+    try:
+        return json.loads(row[col]) if row.get(col) else fallback
+    except ValueError:
+        return fallback
 
 
 def import_csv(path: str | Path, out_path: str | Path, by: str = "") -> int:
     labels = []
-    with open(path, newline="", encoding="utf-8") as f:
+    with open(path, newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
-            value = (row.get("human (1=pass,0=fail)") or row.get("human") or "").strip().lower()
-            if value not in ("1", "0", "pass", "fail"):
+            value = (row.get(CSV_HUMAN) or row.get("human") or "").strip().lower()
+            if value not in ("1", "0", "pass", "fail", "p", "f"):
                 continue
-            labels.append(Label(key=row["key"], human=1 if value in ("1", "pass") else 0, case_id=row.get("case_id", ""),
-                                repeat=int(row.get("repeat") or 0), run_id=row.get("run_id", ""),
-                                pi=float(row["pi"]) if row.get("pi") else None, input=row.get("input"),
+
+            labels.append(Label(key=_plain(row, "key", "k:"), human=1 if value in ("1", "pass", "p") else 0,
+                                case_id=row.get("case_id", ""), repeat=int(row.get("repeat") or 0),
+                                run_id=_plain(row, "run_id", "r:"), pi=float(row["pi"]) if row.get("pi") else None,
+                                input=_loads(row, "input_json", row.get("input")),
+                                expected=_loads(row, "expected_json", row.get("reference") or None),
                                 output=row.get("response", ""), note=row.get("note", ""), by=by, ts=time.time()))
     append_labels(out_path, labels)
     return len(labels)
