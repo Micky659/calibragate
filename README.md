@@ -146,9 +146,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev,anthropic]"
 ruff check . && pytest -q        # 47 tests, incl. coverage simulations for the estimators
 ```
 
-Published on [PyPI](https://pypi.org/project/calibragate/). Releases are built and uploaded by GitHub Actions through Trusted Publishing when a `v*` tag is pushed; see [docs/PUBLISHING.md](https://github.com/Micky659/calibragate/blob/master/docs/PUBLISHING.md).
-
-The [demo report](https://micky659.github.io/calibragate/) is rebuilt and published to GitHub Pages by `.github/workflows/ci.yml` on every push to `master`.
+Published on [PyPI](https://pypi.org/project/calibragate/). 
 
 ## References
 
