@@ -7,41 +7,41 @@ branding:
 
 inputs:
   baseline:
-    description: Cassette of the base branch (JSONL or OTLP JSON), relative to working-directory
+    description: "Cassette of the base branch (JSONL or OTLP JSON), relative to working-directory"
     required: true
   candidate:
-    description: Cassette of the pull request, relative to working-directory
+    description: "Cassette of the pull request, relative to working-directory"
     required: true
   config:
-    description: Path to calibragate.yaml, relative to working-directory
+    description: "Path to calibragate.yaml, relative to working-directory"
     default: calibragate.yaml
   working-directory:
-    description: Directory the paths above are relative to
+    description: "Directory the paths above are relative to"
     default: "."
   blame-file:
-    description: blame.json from `calibragate blame --json`, computed where models are reachable. Without it the report shows first-divergence (heuristic) blame.
+    description: "blame.json from `calibragate blame --json`, computed where models are reachable. Without it the report shows first-divergence (heuristic) blame."
     default: ""
   offline:
-    description: Judge only from the committed judgment cache; a missing verdict fails the step instead of calling a model
+    description: "Judge only from the committed judgment cache; a missing verdict fails the step instead of calling a model"
     default: "true"
   args:
-    description: Extra arguments for `calibragate eval`, e.g. "--margin 0.02 --fail-on-inconclusive"
+    description: "Extra arguments for `calibragate eval`, e.g. \"--margin 0.02 --fail-on-inconclusive\""
     default: ""
   comment:
-    description: Post or update a sticky PR comment (needs `pull-requests: write`)
+    description: "Post or update a sticky PR comment (needs `pull-requests: write`)"
     default: "true"
   version:
-    description: pip requirement to install, e.g. "calibragate==0.2.0" or "git+https://github.com/OWNER/calibragate@v0.2.0"
+    description: "pip requirement to install, e.g. \"calibragate==0.2.0\" or \"git+https://github.com/OWNER/calibragate@v0.2.0\""
     default: "calibragate"
   python-version:
     default: "3.12"
 
 outputs:
   verdict:
-    description: PASS, REGRESSION or INCONCLUSIVE
+    description: "PASS, REGRESSION or INCONCLUSIVE"
     value: ${{ steps.eval.outputs.verdict }}
   delta:
-    description: Estimated change in true pass rate (fraction)
+    description: "Estimated change in true pass rate (fraction)"
     value: ${{ steps.eval.outputs.delta }}
   exit-code:
     value: ${{ steps.eval.outputs.exit_code }}
