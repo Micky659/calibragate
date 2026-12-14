@@ -240,7 +240,7 @@ def tool_usage_shift(base_cases: dict[str, list[Trace]], cand_cases: dict[str, l
         half = float(z_value(alpha) * d.std(ddof=1) / np.sqrt(n)) if n > 1 and d.std() > 0 else 0.0
         mean = float(d.mean())
         out.append({"tool": tool, "base": float(b.mean()), "cand": float(c_.mean()), "delta": mean,
-                    "ci": [mean - half, mean + half],
+                    "ci": [max(-1.0, mean - half), min(1.0, mean + half)],
                     "significant": abs(mean) >= min_shift and (mean - half > 0 or mean + half < 0)})
     return out
 

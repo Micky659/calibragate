@@ -322,7 +322,7 @@ def decide(delta: Estimate, margin: float, n_cases: int, floor: float | None = N
             verdict, reason = "PASS", (f"non-inferior: the lower bound {pts(lo)} pts is above the "
                                        f"−{100 * margin:.0f}-point margin")
     elif hi < 0:
-        verdict, reason = "REGRESSION", (f"the true pass rate dropped: the whole 95% interval [{pts(lo)}, {pts(hi)}] "
+        verdict, reason = "REGRESSION", (f"the pass rate dropped: the whole 95% interval [{pts(lo)}, {pts(hi)}] "
                                          "pts lies below zero")
     else:
         verdict, reason = "INCONCLUSIVE", (f"the interval [{pts(lo)}, {pts(hi)}] pts spans both the "
