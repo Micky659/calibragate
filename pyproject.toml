@@ -47,7 +47,7 @@ Issues = "https://github.com/Micky659/calibragate/issues"
 [project.optional-dependencies]
 anthropic = ["anthropic>=2.20"]
 sign = ["sigstore>=3"]
-dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "types-PyYAML", "build>=1.2", "twine>=6", "jsonschema>=4.20", "openai>=1.60"]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "types-PyYAML", "build>=1.2", "twine>=6", "jsonschema>=4.20", "openai>=1.60", "anthropic>=2.20"]
 
 [project.scripts]
 calibragate = "calibragate.cli:main"
@@ -67,6 +67,7 @@ calibragate = ["report/*.html", "py.typed", "schemas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]   # tests import `tests.synth` and graders like "tests.synth:grade"
 
 [tool.ruff]
 line-length = 120

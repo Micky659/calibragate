@@ -429,6 +429,8 @@ def simulate_verdicts(p_base: np.ndarray, k_base: int, k_cand: int, true_delta: 
                                         (p_cand, case_c, (sens[1], spec[1]), pi_cand)):
             y = (rng.random(len(case)) < p[case]).astype(float)
             f = np.where(y > 0, rng.random(len(case)) < se_, rng.random(len(case)) > sp_).astype(float)
+            xi: np.ndarray
+            pis: np.ndarray
             if pi is None:
                 xi = np.zeros(len(case))
                 pis = np.ones(len(case))
