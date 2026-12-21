@@ -31,7 +31,21 @@ def git_meta() -> dict[str, Any]:
 
 
 def resolve_agent(spec: str | Callable[[Any], Any]) -> Callable[[Any], Any]:
-    return spec if callable(spec) else load_callable(spec)
+    """`module:function` -> the function, with an error that says what to fix."""
+    if callable(spec):
+        return spec
+    if ":" not in str(spec):
+        raise ValueError(f"agent should be module:function (e.g. app.agent:run), got {spec!r}")
+    try:
+        fn = load_callable(spec)
+    except ModuleNotFoundError as exc:
+        raise ValueError(f"cannot import the agent module in {spec!r}: {exc}. Run from the project root or set "
+                         "PYTHONPATH") from exc
+    except AttributeError as exc:
+        raise ValueError(f"{spec!r}: the module has no such function ({exc})") from exc
+    if not callable(fn):
+        raise ValueError(f"{spec!r} is not callable")
+    return fn
 
 
 def record(agent: str | Callable[[Any], Any], cases: list[dict[str, Any]], label: str, repeats: int = 1,
@@ -69,7 +83,7 @@ def record(agent: str | Callable[[Any], Any], cases: list[dict[str, Any]], label
 
 
 def replay(agent: str | Callable[[Any], Any], cassette: RunSet, cases: dict[str, dict[str, Any]] | None = None,
-           label: str | None = None, tool_miss: str = "nearest", llm_miss: str = "strict",
+           label: str | None = None, tool_miss: str = "strict", llm_miss: str = "strict",
            faults: list[Fault] | None = None, progress: Callable[[int, int], None] | None = None
            ) -> tuple[RunSet, dict[str, Any]]:
     """Re-run the agent against its own cassette. Returns the replayed run and a freshness report: a model
@@ -94,5 +108,41 @@ def replay(agent: str | Callable[[Any], Any], cassette: RunSet, cases: dict[str,
         if progress:
             progress(k + 1, len(cassette.traces))
     report = {"traces": len(cassette.traces), "stale": stale, "output_changed": sorted(set(changed)),
-              "stats": dict(stats), "fresh": not stale and not changed}
+              "stats": dict(stats), "substituted": int(stats.get("tool_nearest", 0)),
+              "legacy_llm_spans": int(stats.get("llm_legacy", 0)),
+              "fresh": not stale and not changed and not stats.get("tool_nearest", 0)}
     return out, report
+
+
+def record_paired(agent: str | Callable[[Any], Any], cases: list[dict[str, Any]], repeats: int,
+                  env_base: dict[str, str], env_cand: dict[str, str],
+                  progress: Callable[[int, int], None] | None = None) -> tuple[RunSet, RunSet]:
+    """Record both arms live, interleaved case by case and repeat by repeat (base, cand, base, cand ...), each
+    under its own environment variables. Interleaving is the concurrent control: provider drift, rate limits
+    and time of day hit both arms alike instead of masquerading as a model difference. Never replays."""
+    fn = resolve_agent(agent)
+    meta = {**git_meta(), "agent": agent if isinstance(agent, str) else f"{fn.__module__}:{fn.__qualname__}",
+            "repeats": repeats, "interleaved": True, "live": True}
+    base = RunSet(label="current", meta={**meta, "env": env_base})
+    cand = RunSet(label="candidate", meta={**meta, "env": env_cand})
+    jobs = [(case, r) for case in cases for r in range(repeats)]
+    saved = {k: os.environ.get(k) for k in set(env_base) | set(env_cand)}
+    try:
+        for k, (case, r) in enumerate(jobs):
+            for env, run in ((env_base, base), (env_cand, cand)) if k % 2 == 0 else ((env_cand, cand), (env_base, base)):
+                for key, value in saved.items():  # each arm starts from the original environment
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+                os.environ.update(env)
+                run.traces.append(run_case(fn, case, Session(mode="live"), repeat=r))
+            if progress:
+                progress(k + 1, len(jobs))
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    return base, cand

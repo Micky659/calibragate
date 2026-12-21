@@ -5,7 +5,8 @@
     def test_support_agent(agent_run):
         assert agent_run.fresh               # code still makes exactly the recorded model calls
         agent_run.assert_contract()          # no error-level contract violations
-        agent_run.assert_pass_rate()         # judge pass rate (lower 95% bound) >= min_pass
+        agent_run.assert_pass_rate()         # grader pass rate (lower bound) >= min_pass
+        agent_run.assert_gate("tests/cassettes/main.jsonl")   # the full `calibragate check` verdict vs a baseline
 
 Replays need no network and no API key: model and tool calls are served from the cassette. A stale cassette
 (prompt, model or inputs changed) fails the test with the step that changed.
@@ -67,20 +68,30 @@ class AgentRun:
         if v:
             pytest.fail(f"{len(v)} contract violation(s):\n  " + "\n  ".join(v[:20]), pytrace=False)
 
+    def _config(self) -> Any:
+        from .evaluate import Config
+
+        return Config.load(self.judge_config)
+
     def pass_rate(self) -> tuple[float, float, float]:
-        """Judge pass rate with a Wilson 95% interval, clustering repeats by case."""
+        """AI-grader pass rate with the gate's own interval (suite estimand, Beta(½,½)-smoothed per case)."""
         import numpy as np
 
-        from .evaluate import Config
+        from .engine import estimate
         from .judge import Judge
-        from .stats import raw_arm
+        from .stats import ArmData
 
-        cfg = Config.load(self.judge_config)
+        cfg = self._config()
         judge = Judge(cfg.judge, cfg.judgments)
         by_case = self.run.by_case()
-        means = np.array([np.mean([judge.judge_trace(t).passed for t in ts]) for ts in by_case.values()], float)
-        e = raw_arm(means)
-        return e.estimate, e.lo, e.hi
+        case, f = [], []
+        for i, ts in enumerate(by_case.values()):
+            for t in ts:
+                case.append(i)
+                f.append(1.0 if judge.judge_trace(t).passed else 0.0)
+        arm = ArmData(np.array(case), np.array(f), np.zeros(len(f)), np.ones(len(f)), np.zeros(len(f)))
+        res = estimate(arm, arm, len(by_case), cfg.protocol.alpha, cfg.protocol.estimand, "raw")
+        return res.cand.estimate, res.cand.lo, res.cand.hi
 
     def assert_pass_rate(self, minimum: float | None = None) -> None:
         minimum = minimum if minimum is not None else self.min_pass
@@ -88,8 +99,25 @@ class AgentRun:
             return
         est, lo, hi = self.pass_rate()
         if lo < minimum:
-            pytest.fail(f"judge pass rate {est:.1%} (95% CI {lo:.1%}–{hi:.1%}): lower bound below {minimum:.0%}",
+            pytest.fail(f"grader pass rate {est:.1%} (CI {lo:.1%}–{hi:.1%}): lower bound below {minimum:.0%}",
                         pytrace=False)
+
+    def gate(self, baseline: str) -> dict[str, Any]:
+        """The full `calibragate check` result for this run against a baseline cassette."""
+        from .evaluate import evaluate
+        from .judge import Judge
+
+        cfg = self._config()
+        base = RunSet.load(baseline)
+        return evaluate(base, self.run, cfg, Judge(cfg.judge, cfg.judgments), receipt=False)
+
+    def assert_gate(self, baseline: str) -> dict[str, Any]:
+        r = self.gate(baseline)
+        o = r["outcome"]
+        if o["blocking"]:
+            pytest.fail(f"CalibraGate {o['outcome']}: {o['plain_language']} " + "; ".join(o["reasons"]),
+                        pytrace=False)
+        return r
 
 
 @pytest.fixture

@@ -28,6 +28,7 @@ Outside a session the decorators are transparent: production code pays nothing.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextvars
 import fnmatch
@@ -35,6 +36,7 @@ import functools
 import inspect
 import json
 import random
+import textwrap
 import time
 import uuid
 from collections import Counter
@@ -46,6 +48,7 @@ from .model import (
     AGENT_NAME,
     ARGS_HASH,
     CASE_ID,
+    CODE_HASH,
     ERROR_TYPE,
     FAULT,
     FINISH_REASONS,
@@ -136,7 +139,7 @@ class Session:
     mode: str = "live"  # live | replay
     recorded: Trace | None = None  # the trace being replayed
     fallbacks: list[Trace] = field(default_factory=list)  # extra traces to resolve model requests from
-    tool_miss: str = "nearest"  # strict | nearest | live
+    tool_miss: str = "strict"  # strict | nearest | live ("nearest" substitutes a similar call and is counted)
     llm_miss: str = "strict"  # strict | live
     patches: dict[str, Any] = field(default_factory=dict)  # span address -> output to return
     faults: list[Fault] = field(default_factory=list)
@@ -280,22 +283,114 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / max(1, len(a | b))
 
 
+@dataclass
+class _Stream:
+    """The chunks a streaming call yielded, recorded once the consumer has read them all."""
+
+    chunks: list[Any]
+
+
 def _jsonable(value: Any) -> Any:
     if isinstance(value, LLMResult):
         return {"__llm_result__": True, **asdict(value)}
+    if isinstance(value, _Stream):
+        return {"__stream__": [_jsonable(c) for c in value.chunks]}
     try:
         # round-trip through JSON so replay returns exactly what a reloaded cassette holds; keep key order,
-        # because agents often format tool results straight into prompts
+        # because agents often format tool results straight into prompts. SDK objects become their
+        # model_dump()/to_dict() form, never a bare type name (two different responses must not look equal).
         return json.loads(json.dumps(value, ensure_ascii=False, default=json_default))
-    except (TypeError, ValueError):
-        return str(value)
+    except (TypeError, ValueError, RecursionError):
+        return {"__unserializable__": type(value).__qualname__, "repr": repr(value)[:2000]}
 
 
 def _restore(value: Any) -> Any:
     if isinstance(value, dict) and value.get("__llm_result__"):
         data = {k: v for k, v in value.items() if k != "__llm_result__"}
         return LLMResult(**data)
+    if isinstance(value, dict) and "__stream__" in value and len(value) == 1:
+        return (_restore(c) for c in value["__stream__"])
     return value
+
+
+def _stream_text(chunks: list[Any]) -> str:
+    """Readable text of a recorded stream: string chunks, or OpenAI/Anthropic-style delta dicts."""
+    out = []
+    for c in chunks:
+        if isinstance(c, str):
+            out.append(c)
+            continue
+        if not isinstance(c, dict):
+            continue
+        choices = c.get("choices")
+        delta = choices[0].get("delta") if isinstance(choices, list) and choices and isinstance(choices[0], dict) \
+            else c.get("delta")
+        if isinstance(delta, dict):
+            out.append(str(delta.get("content") or delta.get("text") or ""))
+        elif isinstance(c.get("text"), str):
+            out.append(c["text"])
+    return "".join(out)
+
+
+_CODE_CACHE: dict[int, str] = {}
+_PRIMITIVE = (str, int, float, bool, type(None))
+
+
+def _constant(value: Any, depth: int = 0) -> bool:
+    """Immutable values only: a str prompt, a tuple of few-shot examples, a number. Mutable containers are
+    skipped because code mutates them at runtime (counters, caches), which would make every replay stale."""
+    if isinstance(value, _PRIMITIVE):
+        return True
+    if depth < 3 and isinstance(value, (tuple, frozenset)):
+        return all(_constant(v, depth + 1) for v in value)
+    return False
+
+
+def _names(code: Any) -> tuple[set[str], set[str]]:
+    """(names read, names the function itself rebinds with `global`) across nested code objects."""
+    import dis
+
+    read, written = set(code.co_names), set()
+    for ins in dis.get_instructions(code):
+        if ins.opname in ("STORE_GLOBAL", "DELETE_GLOBAL"):
+            written.add(ins.argval)
+    for const in code.co_consts:
+        if inspect.iscode(const):
+            r, w = _names(const)
+            read |= r
+            written |= w
+    return read, written
+
+
+def code_fingerprint(fn: Callable, extra: Any = None) -> str:
+    """What a model step's request depends on besides its arguments: the function's code (comments and
+    formatting ignored) and the current values of the module constants and closure variables it reads.
+    A module-level SYSTEM prompt edited in a PR changes this, so the cassette is reported stale."""
+    fn = inspect.unwrap(fn)
+    key = id(fn)
+    if key not in _CODE_CACHE:
+        try:
+            body = ast.dump(ast.parse(textwrap.dedent(inspect.getsource(fn))), annotate_fields=False)
+        except (OSError, TypeError, SyntaxError):
+            code = getattr(fn, "__code__", None)
+            body = (code.co_code.hex() + repr(code.co_consts)) if code is not None else repr(fn)
+        _CODE_CACHE[key] = body
+    used: dict[str, Any] = {}
+    code = getattr(fn, "__code__", None)
+    if code is not None:
+        g = getattr(fn, "__globals__", {})
+        read, written = _names(code)
+        for name in sorted(read - written):
+            if name in g and _constant(g[name]):
+                used[name] = g[name]
+        for name, cell in zip(code.co_freevars, getattr(fn, "__closure__", None) or (), strict=False):
+            try:
+                value = cell.cell_contents
+            except ValueError:
+                continue
+            if _constant(value):
+                used[f"closure:{name}"] = value
+    return stable_hash({"code": _CODE_CACHE[key], "constants": used, "extra": extra})
 
 
 def _bind_args(fn: Callable, args: tuple, kwargs: dict) -> dict[str, Any]:
@@ -336,7 +431,7 @@ def _wrap(fn: Callable, before: Callable, after: Callable) -> Callable:
                     elapsed = None
                 elif isinstance(value, BaseException):
                     raise value
-                return after(session, span, value)
+                return _finish(session, span, value, after)
             except BaseException as exc:
                 _fail(span, exc)
                 raise
@@ -357,7 +452,7 @@ def _wrap(fn: Callable, before: Callable, after: Callable) -> Callable:
                 elapsed = None
             elif isinstance(value, BaseException):
                 raise value
-            return after(session, span, value)
+            return _finish(session, span, value, after)
         except BaseException as exc:
             _fail(span, exc)
             raise
@@ -369,6 +464,44 @@ def _wrap(fn: Callable, before: Callable, after: Callable) -> Callable:
 
 _RUN = object()
 SIM_NS = "calibragate.sim_ns"
+
+
+def _finish(session: Session, span: Span, value: Any, after: Callable) -> Any:
+    """Plain values are recorded now. A generator (a streaming response) is handed back wrapped: its chunks are
+    recorded when the caller has consumed it, and replay yields the same chunks again."""
+    if inspect.isgenerator(value):
+        def relay(gen: Any = value) -> Any:
+            chunks: list[Any] = []
+            try:
+                for chunk in gen:
+                    chunks.append(chunk)
+                    yield chunk
+            finally:
+                after(session, span, _Stream(chunks))
+        return relay()
+    if inspect.isasyncgen(value):
+        async def arelay(gen: Any = value) -> Any:
+            chunks: list[Any] = []
+            try:
+                async for chunk in gen:
+                    chunks.append(chunk)
+                    yield chunk
+            finally:
+                after(session, span, _Stream(chunks))
+        return arelay()
+    return after(session, span, value)
+
+
+def _restore_async(value: Any) -> Any:
+    """Replayed stream for an async generator function."""
+    if inspect.isgenerator(value):
+        items = list(value)
+
+        async def agen() -> Any:
+            for item in items:
+                yield item
+        return agen()
+    return value
 
 
 def _fail(span: Span, exc: BaseException) -> None:
@@ -472,14 +605,16 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
 
     def deco(f: Callable) -> Callable:
         step_name = step or f.__name__
+        is_async_gen = inspect.isasyncgenfunction(f)
 
         def before(session: Session, args: tuple, kwargs: dict) -> tuple:
             call = _bind_args(f, args, kwargs)
             msgs = call.get("messages", call)
             request_hash = stable_hash({"model": model, "messages": msgs, "params": params,
                                         "call": {k: v for k, v in call.items() if k != "messages"}})
+            code_hash = code_fingerprint(f, {"model": model, "provider": provider, "params": params})
             attrs = {OP: "chat", "calibragate.step": step_name, REQUEST_HASH: request_hash,
-                     INPUT_MESSAGES: _to_semconv(msgs)}
+                     CODE_HASH: code_hash, INPUT_MESSAGES: _to_semconv(msgs)}
             if model:
                 attrs[REQUEST_MODEL] = model
             if provider:
@@ -492,6 +627,16 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
                 return span, address, value, real_start, 0
             if session.mode == "replay":
                 recorded = session.find_llm(request_hash)
+                old_code = recorded.attributes.get(CODE_HASH) if recorded is not None else None
+                if recorded is not None and old_code and old_code != code_hash and session.llm_miss != "live":
+                    session.stats["llm_stale"] += 1
+                    return span, address, StaleCassette(
+                        f"step '{step_name}' changed since recording: its code or a module constant it reads "
+                        "(e.g. a system prompt) differs; re-record with `calibragate record`"), real_start, 0
+                if recorded is not None and old_code and old_code != code_hash:
+                    recorded = None  # llm_miss=live: the recording no longer applies; call the model
+                if recorded is not None and not old_code:
+                    session.stats["llm_legacy"] += 1  # recorded before code hashing: only the request is checked
                 if recorded is not None:
                     session.stats["llm_recorded"] += 1
                     span.attributes[REPLAY] = "recorded"
@@ -499,7 +644,10 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
                         if key in recorded.attributes:
                             span.attributes[key] = recorded.attributes[key]
                     raw = recorded.attributes.get("calibragate.output", text_of(recorded.output))
-                    return span, address, _restore(raw), real_start, recorded.end_ns - recorded.start_ns
+                    value = _restore(raw)
+                    if is_async_gen:
+                        value = _restore_async(value)
+                    return span, address, value, real_start, recorded.end_ns - recorded.start_ns
                 if session.llm_miss != "live":
                     session.stats["llm_stale"] += 1
                     return span, address, StaleCassette(
@@ -512,6 +660,10 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
         def after(session: Session, span: Span, value: Any) -> Any:
             raw = _jsonable(value)
             span.attributes["calibragate.output"] = raw
+            if isinstance(value, _Stream):
+                span.attributes[OUTPUT_MESSAGES] = messages("assistant", _stream_text(value.chunks))
+                span.attributes["calibragate.stream.chunks"] = len(value.chunks)
+                return value
             if isinstance(value, LLMResult):
                 span.attributes[OUTPUT_MESSAGES] = messages("assistant", value.text)
                 span.attributes.setdefault(INPUT_TOKENS, value.input_tokens)
@@ -632,10 +784,7 @@ def step(name: str | Callable | None = None) -> Callable:
 # ---------------------------------------------------------------------------------------------------------
 # Running a case
 # ---------------------------------------------------------------------------------------------------------
-def run_case(agent_fn: Callable[[Any], Any], case: dict[str, Any], session: Session | None = None,
-             repeat: int = 0) -> Trace:
-    """Run one test case under a session and return its trace. Exceptions become a failed trace."""
-    session = session or Session()
+def _begin_case(case: dict[str, Any], session: Session, repeat: int) -> tuple[Trace, Span, Any, Any, float]:
     case_id = str(case.get("id"))
     trace = Trace(trace_id=uuid.uuid4().hex, case_id=case_id, repeat=repeat, input=case.get("input"),
                   expected=case.get("expected"), tags=list(case.get("tags") or []))
@@ -650,32 +799,76 @@ def run_case(agent_fn: Callable[[Any], Any], case: dict[str, Any], session: Sess
         OP: "invoke_workflow", AGENT_NAME: "case", CASE_ID: case_id, REPEAT: repeat,
         "calibragate.input": _jsonable(case.get("input")), INPUT_MESSAGES: messages("user", case.get("input")),
     })
-    real_start = time.perf_counter()
-    elapsed: int | None = None
+    return trace, root, token, stack_token, time.perf_counter()
+
+
+def _record_output(root: Span, value: Any) -> None:
+    raw = _jsonable(value)
+    root.attributes["calibragate.output"] = raw
+    root.attributes[OUTPUT_MESSAGES] = messages("assistant", value if isinstance(value, str) else raw)
+
+
+def _end_case(session: Session, trace: Trace, root: Span, token: Any, stack_token: Any, real_start: float) -> Trace:
+    elapsed = session.clock_ns - root.start_ns if session.mode == "replay" else None  # replay: simulated time
+    session.close(root, elapsed, real_start)
+    _SESSION.reset(token)
+    _STACK.reset(stack_token)
+    session.trace = None
+    trace.invalidate()
+    if session.stats:
+        root.attributes["calibragate.replay.stats"] = dict(session.stats)
+    return trace
+
+
+def _running_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def run_case(agent_fn: Callable[[Any], Any], case: dict[str, Any], session: Session | None = None,
+             repeat: int = 0) -> Trace:
+    """Run one test case under a session and return its trace. Exceptions become a failed trace.
+    Inside a running event loop (Jupyter, an async test) use `await arun_case(...)` for async agents."""
+    session = session or Session()
+    if inspect.iscoroutinefunction(agent_fn) and _running_loop():
+        raise RuntimeError("run_case() was called inside a running event loop with an async agent; "
+                           "use `await calibragate.arun_case(...)` instead")
+    trace, root, token, stack_token, real_start = _begin_case(case, session, repeat)
     try:
         if inspect.iscoroutinefunction(agent_fn):
             value = asyncio.run(agent_fn(case.get("input")))
         else:
             value = agent_fn(case.get("input"))
             if inspect.isawaitable(value):
+                if _running_loop():
+                    raise RuntimeError("the agent returned an awaitable inside a running event loop; "
+                                       "use `await calibragate.arun_case(...)`")
                 value = asyncio.run(value)
-        raw = _jsonable(value)
-        root.attributes["calibragate.output"] = raw
-        root.attributes[OUTPUT_MESSAGES] = messages("assistant", value if isinstance(value, str) else raw)
-    except CassetteMiss as exc:
-        _fail(root, exc)
-        trace.error = f"{type(exc).__name__}: {exc}"
-    except Exception as exc:  # the agent crashed: that is a test result, not a harness error
+        _record_output(root, value)
+    except Exception as exc:  # the agent crashed (or the cassette missed): a test result, not a harness error
         _fail(root, exc)
         trace.error = f"{type(exc).__name__}: {exc}"
     finally:
-        if session.mode == "replay":
-            elapsed = session.clock_ns - root.start_ns  # replayed latency is simulated time
-        session.close(root, elapsed, real_start)
-        _SESSION.reset(token)
-        _STACK.reset(stack_token)
-        session.trace = None
-    trace.invalidate()
-    if session.stats:
-        root.attributes["calibragate.replay.stats"] = dict(session.stats)
+        _end_case(session, trace, root, token, stack_token, real_start)
+    return trace
+
+
+async def arun_case(agent_fn: Callable[[Any], Any], case: dict[str, Any], session: Session | None = None,
+                    repeat: int = 0) -> Trace:
+    """`run_case` for code that is already inside an event loop."""
+    session = session or Session()
+    trace, root, token, stack_token, real_start = _begin_case(case, session, repeat)
+    try:
+        value = agent_fn(case.get("input"))
+        if inspect.isawaitable(value):
+            value = await value
+        _record_output(root, value)
+    except Exception as exc:
+        _fail(root, exc)
+        trace.error = f"{type(exc).__name__}: {exc}"
+    finally:
+        _end_case(session, trace, root, token, stack_token, real_start)
     return trace

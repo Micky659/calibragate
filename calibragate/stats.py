@@ -171,13 +171,14 @@ def lang_reiczigel(p_hat: float, n: int, q0_hat: float, m0: int, q1_hat: float, 
     centre = theta_t + d_theta
     if min(m0, m1) < 10:
         notes.append(f"small calibration set (m0={m0}, m1={m1}); the interval is wide by design")
-    return Estimate("rg", rogan_gladen(p_hat, q0_hat, q1_hat) if (m0 and m1) else theta_t,
-                    clip01(centre - z * se), clip01(centre + z * se), se=se, n=n, notes=notes,
+    # the point estimate uses the same smoothed q's as `rg_delta`, so arm estimates and Δ agree
+    point = clip01((p_hat + q0_t - 1) / j_t)
+    return Estimate("rg", point, clip01(centre - z * se), clip01(centre + z * se), se=se, n=n, notes=notes,
                     extra={"p_hat": p_hat, "q0": q0_hat, "q1": q1_hat, "m0": m0, "m1": m1})
 
 
 def rg_delta(base_case_means: np.ndarray, cand_case_means: np.ndarray, quality: JudgeQuality,
-             alpha: float = 0.05) -> Estimate:
+             alpha: float = 0.05, repeats: int = 1) -> Estimate:
     """Paired RG difference with a shared judge (Fiedler 2026, App. B): Δ̂ = Δp̂/Ĵ and
     SE² = Var(d)/(N Ĵ²) + Δp̂² [q0(1−q0)/m0 + q1(1−q1)/m1] / Ĵ⁴. The q0 terms cancel in Δp̂."""
     d = cand_case_means - base_case_means
@@ -188,7 +189,15 @@ def rg_delta(base_case_means: np.ndarray, cand_case_means: np.ndarray, quality: 
     if j <= 0.05 or n < 2:
         return Estimate("rg", float("nan"), -1.0, 1.0, n=n, notes=["judge J too small for a correction"])
     dp = float(d.mean())
-    var = float(d.var(ddof=1)) / (n * j * j) + dp * dp * (q0t * (1 - q0t) / (quality.m0 + 2)
+    # floor the case-level variance by the run-to-run noise of smoothed per-case rates, so identical or
+    # deterministic runs never give a zero-width interval
+    from .engine import smoothed_case_rates
+
+    k = max(int(repeats), 1)
+    tb = smoothed_case_rates(np.clip(base_case_means, 0, 1), k)
+    tc = smoothed_case_rates(np.clip(cand_case_means, 0, 1), k)
+    floor = float((tb * (1 - tb) + tc * (1 - tc)).sum()) / (max(k - 1, 1) * n * n)
+    var = max(float(d.var(ddof=1)) / n, floor) / (j * j) + dp * dp * (q0t * (1 - q0t) / (quality.m0 + 2)
                                                           + q1t * (1 - q1t) / (quality.m1 + 2)) / j ** 4
     se = math.sqrt(max(var, 0.0))
     z = z_value(alpha)

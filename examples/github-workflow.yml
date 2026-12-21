@@ -1,29 +1,34 @@
-# Copy to .github/workflows/agent-gate.yml in your repository.
-# The PR ships its own re-recorded cassette (tests/cassettes/pr.jsonl); CI replays it offline to prove it is
-# fresh, then compares it with main's cassette. No model API key is needed in CI.
+# Copy to .github/workflows/agent-gate.yml (or run `calibragate init`, which writes this for you).
+# The PR ships its own re-recorded cassette (evals/runs/pr.jsonl). The Action replays it offline to prove it matches
+# the code, reads main's copy of the same file as the baseline, grades the PR under main's evals/gate.toml, and
+# comments on the PR. No model API key is needed in CI.
 name: agent-gate
 on:
   pull_request:
+
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: write     # the sticky PR comment
+
 jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # the grading rules and the baseline are read from the merge base
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e . calibragate
-      # 1. The cassette must match the code in this PR (fails on any changed prompt, model or input).
-      - run: calibragate replay app.agent:run tests/cassettes/pr.jsonl --cases tests/cases.jsonl --strict
-      # 2. The baseline comes from the main branch.
-      - run: git fetch origin main && git show origin/main:tests/cassettes/pr.jsonl > main.jsonl
-      # 3. Gate: sticky comment, report artifact, exit code.
-      - uses: Micky659/calibragate@v0.2.0
+      - run: pip install -e .  # your agent, so the freshness replay can import it
+      - uses: Micky659/calibragate@v0.3.0
         with:
-          baseline: main.jsonl
-          candidate: tests/cassettes/pr.jsonl
+          candidate: evals/runs/pr.jsonl
           agent: app.agent:run
-          cases: tests/cases.jsonl
+          cases: evals/cases.yaml
+          fix-hint: "run `make record` and commit evals/runs/pr.jsonl"
+
+# Protect the rules: add to .github/CODEOWNERS
+#   /evals/                 @your-team
+#   /.github/workflows/     @your-team
+# and make "agent-gate / gate" a required check in branch protection.

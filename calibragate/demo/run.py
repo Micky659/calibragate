@@ -19,27 +19,26 @@ from ..model import canonical_json
 from ..runner import record
 from . import agent as A
 
-CONFIG = """# CalibraGate configuration for the demo. Paths are relative to this file.
-title: "Acme support agent · PR #142 “Cut token cost ~30%”"
-judge:
-  type: python                       # the demo's simulated LLM judge; use `type: llm` for a real one
-  function: calibragate.demo.agent:grade
-  probes: {sample: 12, max_flip_rate: 0.10}
-gate:
-  margin: 0.03                       # non-inferiority margin: a drop under 3 points is tolerated
-  alpha: 0.05
-  floor: 0.80                        # the candidate's true pass rate must stay above 80%
-  method: auto                       # ppi when sampled labels exist, else rg, else raw
-  min_labels: 8
-  fail_on: [regression, contract, judge]
-  judge_health: {min_kappa: 0.6, min_youden: 0.4}
-contract: contract.yaml
-calibration: .calibragate/calibration.json
-labels: labels.jsonl
-judgments: .calibragate/judgments.jsonl
-pricing:                             # USD per million tokens
-  acme-large-4: {input: 3.0, output: 15.0}
-  acme-small-2: {input: 0.25, output: 1.25}
+CONFIG = """# CalibraGate grading rules for the demo. Paths are relative to this file (evals/).
+title = "Acme support agent · PR #142 “Cut token cost ~30%”"
+profile = "dangerous"            # 3-point tolerance, one-sided α = 2.5%; NOT_ENOUGH_EVIDENCE blocks
+estimand = "suite"               # the change on these 60 cases; repeats sharpen it
+floor = 80                       # the PR's true pass rate must also stay above 80%
+cases = "cases.jsonl"
+contract = "contract.yaml"
+labels = "labels.jsonl"
+judgments = "judgments.jsonl"
+calibration = "calibration.json"
+agent = "calibragate.demo.agent:support_v2"
+
+[grader]
+type = "python"                  # the demo's simulated LLM grader; use type = "llm" for a real one
+function = "calibragate.demo.agent:grade"
+probes = { sample = 12, max_flip_rate = 0.10 }
+
+[pricing]                        # USD per million tokens
+"acme-large-4" = { input = 3.0, output = 15.0 }
+"acme-small-2" = { input = 0.25, output = 1.25 }
 """
 
 
@@ -48,14 +47,16 @@ def build_demo(out: str | Path, repeats: int = 3, label_budget: int = 48, calib_
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    for stale in ("labels.jsonl", ".calibragate/judgments.jsonl", ".calibragate/calibration.json"):
-        p = out / stale
+    evals = out / "evals"
+    evals.mkdir(exist_ok=True)
+    for stale in ("labels.jsonl", "judgments.jsonl", "calibration.json", "probes.json"):
+        p = evals / stale
         if p.exists():
             p.unlink()
     cases = A.make_cases()
-    (out / "cases.jsonl").write_text("\n".join(canonical_json(c) for c in cases) + "\n", encoding="utf-8")
-    (out / "calibragate.yaml").write_text(CONFIG, encoding="utf-8")
-    cfg = Config.load(out / "calibragate.yaml")
+    (evals / "cases.jsonl").write_text("\n".join(canonical_json(c) for c in cases) + "\n", encoding="utf-8")
+    (evals / "gate.toml").write_text(CONFIG, encoding="utf-8")
+    cfg = Config.load(evals / "gate.toml")
 
     log(f"recording main (v1): {len(cases)} cases x {repeats} repeats")
     base = record(A.support_v1, cases, "main", repeats)
@@ -108,6 +109,11 @@ def build_demo(out: str | Path, repeats: int = 3, label_budget: int = 48, calib_
         truth[key] = sum(rates) / len(rates)
     result["ground_truth"] = {"base": truth["base"], "cand": truth["cand"], "delta": truth["cand"] - truth["base"],
                               "note": "known only because the demo's annotator is simulated"}
+    from ..gvr import build_record
+
+    gvr_record = build_record(result, kind="demo", command=["calibragate", "demo"])
+    result["gvr"] = {"id": gvr_record["id"], "digest": gvr_record["integrity"]["digest"]}
+    (out / "gvr.json").write_text(json.dumps(gvr_record, indent=1, ensure_ascii=False), encoding="utf-8")
     (out / "result.json").write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
     from ..report import render_html, render_markdown
 

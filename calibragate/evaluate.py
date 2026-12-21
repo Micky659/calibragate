@@ -1,7 +1,7 @@
 """Compare a candidate run with a baseline run and decide.
 
 Everything the report shows comes from the dict `evaluate` returns (also written as result.json), so the HTML,
-the Markdown PR comment and the exit code can never disagree.
+the Markdown PR comment, the Gate Verdict Record and the exit code can never disagree.
 """
 
 from __future__ import annotations
@@ -15,101 +15,95 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
 from . import __version__
 from . import contract as contract_mod
+from . import engine as E
 from .align import align, first_divergence
-from .judge import Judge, JudgeConfig, Verdict, run_probes
+from .judge import Judge, JudgeConfig, JudgeError, Verdict, run_probes
 from .labels import Label, load_labels
 from .model import RunSet, Span, Trace, text_of
+from .protocol import Protocol, ProtocolDiff, build, find_config
 from .stats import (
     ArmData,
     Estimate,
     JudgeQuality,
-    decide,
     delta_youden,
     judge_quality,
     lang_reiczigel,
-    ppi_arm,
-    ppi_delta,
-    raw_arm,
-    raw_delta,
     rg_delta,
     z_value,
 )
 
-DEFAULT_PRICING = {  # USD per million tokens; override in calibragate.yaml
+DEFAULT_PRICING = {  # USD per million tokens; override in evals/gate.toml [pricing]
     "claude-opus-5-5": {"input": 4.0, "output": 20.0},
     "claude-sonnet-5-5": {"input": 2.0, "output": 10.0},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50},
 }
 
-EXIT = {"PASS": 0, "REGRESSION": 1, "INCONCLUSIVE": 2, "JUDGE": 3}
-
-
-@dataclass
-class GateConfig:
-    margin: float = 0.03
-    alpha: float = 0.05
-    floor: float | None = None
-    method: str = "auto"  # auto | ppi | rg | raw
-    min_labels: int = 8
-    fail_on: list[str] = field(default_factory=lambda: ["regression", "contract", "judge"])
-    min_kappa: float = 0.6
-    min_youden: float = 0.4
-    probes: bool = True
-
-
-def _gate_config(values: dict[str, Any], path: Any) -> GateConfig:
-    """Build the gate settings, rejecting unknown keys and values of the wrong type with a readable error."""
-    defaults = GateConfig()
-    out: dict[str, Any] = {}
-    for key, value in values.items():
-        if key not in GateConfig.__dataclass_fields__:
-            raise ValueError(f"{path}: unknown gate setting '{key}'")
-        default = getattr(defaults, key)
-        ok = (value is None and key == "floor") or (
-            isinstance(value, bool) if isinstance(default, bool) else
-            isinstance(value, (int, float)) and not isinstance(value, bool) if isinstance(default, (int, float))
-            or key == "floor" else isinstance(value, type(default)))
-        if not ok:
-            raise ValueError(f"{path}: gate.{key} should be {type(default).__name__ if default is not None else 'a number'}"
-                             f", got {value!r}")
-        out[key] = value
-    return GateConfig(**out)
+# Exit codes: one meaning each. 64-78 follow sysexits.h for errors (not verdicts).
+EXIT = {"PASS": 0, "REGRESSION": 1, "NOT_ENOUGH_EVIDENCE": 2, "JUDGE_UNTRUSTED": 3, "STALE": 4,
+        "CONTRACT_VIOLATION": 5, "PROTOCOL_CHANGE": 6, "ENVIRONMENT_DRIFT": 7, "ADVISORY": 10,
+        "USAGE": 64, "DATAERR": 65, "NOINPUT": 66, "UNAVAILABLE": 69, "SOFTWARE": 70, "CONFIG": 78}
+OUTCOMES = ("PASS", "REGRESSION", "NOT_ENOUGH_EVIDENCE", "JUDGE_UNTRUSTED", "CONTRACT_VIOLATION",
+            "PROTOCOL_CHANGE", "ADVISORY")
 
 
 @dataclass
 class Config:
+    """Grading rules (the protocol), the grader, and file locations, resolved from evals/gate.toml (or the
+    0.2-style calibragate.yaml)."""
+
     judge: JudgeConfig = field(default_factory=JudgeConfig)
-    gate: GateConfig = field(default_factory=GateConfig)
+    protocol: Protocol = field(default_factory=Protocol)
     contract: str | None = None
-    calibration: str | None = ".calibragate/calibration.json"
-    labels: str | None = "labels.jsonl"
-    judgments: str | None = ".calibragate/judgments.jsonl"
+    calibration: str | None = None
+    labels: str | None = None
+    judgments: str | None = None
+    cases: str | None = None
+    agent: str | None = None
+    repeats: int = 3
     pricing: dict[str, dict[str, float]] = field(default_factory=dict)
     title: str = ""
+    path: str | None = None
+
+    @property
+    def gate(self) -> Protocol:  # 0.2 name
+        return self.protocol
 
     @classmethod
-    def load(cls, path: str | Path | None) -> Config:
-        data: dict[str, Any] = {}
-        if path and Path(path).exists():
-            data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        gate = dict(data.get("gate") or {})
-        health = gate.pop("judge_health", {}) or {}
-        gate.update({k: v for k, v in health.items() if k in ("min_kappa", "min_youden")})
-        cfg = cls(judge=JudgeConfig.from_dict(data.get("judge")), gate=_gate_config(gate, path),
-                  pricing=data.get("pricing") or {}, title=data.get("title", ""))
-        base_dir = Path(path).resolve().parent if path and Path(path).exists() else Path.cwd()
-        for key in ("contract", "calibration", "labels", "judgments"):
-            if key in data:
-                setattr(cfg, key, data[key])
-        for key in ("contract", "calibration", "labels", "judgments"):  # paths are relative to the config file
-            value = getattr(cfg, key)
-            if value and not Path(value).is_absolute():
-                setattr(cfg, key, str(base_dir / value))
+    def load(cls, path: str | Path | None = None, data: dict[str, Any] | None = None) -> Config:
+        """Load `path`, or auto-detect evals/gate.toml then calibragate.yaml in the working directory."""
+        found = find_config(str(path) if path else None)
+        proto, plumb, grader = build(found, data)
+        where = str(found) if found else "defaults"
+        cfg = cls(judge=JudgeConfig.from_dict(grader, where), protocol=proto, contract=plumb.contract,
+                  calibration=plumb.calibration, labels=plumb.labels, judgments=plumb.judgments, cases=plumb.cases,
+                  agent=plumb.agent, repeats=plumb.repeats, pricing=plumb.pricing, title=proto.title,
+                  path=str(found) if found else None)
         return cfg
+
+    def anchored(self, diff: ProtocolDiff) -> Config:
+        """This config with the grading rules, grader and protocol files taken from the merge base."""
+        base_cfg = diff.base_files.get("config")
+        if not base_cfg or not self.path:
+            return self
+        from .protocol import load_raw_config
+
+        data = load_raw_config(Path(base_cfg))
+        proto, _plumb, grader = build(Path(self.path), data)
+        proto.source = f"{Path(self.path).name} @ {diff.commit[:12]}"
+        out = Config(**{**self.__dict__})
+        out.protocol, out.judge = proto, JudgeConfig.from_dict(grader, proto.source)
+        out.title = self.title or proto.title
+        if "contract" in diff.base_files:
+            out.contract = diff.base_files["contract"]
+        if "labels" in diff.base_files and any(r.startswith(("existing label", "new label"))
+                                               or "label(s) were not drawn" in r for r in diff.reasons):
+            out.labels = diff.base_files["labels"]  # the PR's label edits are not used for grading
+        if "judgments" in diff.base_files and any("cached grader verdicts" in r for r in diff.reasons):
+            out.judgments = diff.base_files["judgments"]  # edited verdicts are ignored; missing ones are re-judged
+        return out
 
 
 # --------------------------------------------------------------------------------------------------------
@@ -117,7 +111,7 @@ class Config:
 # --------------------------------------------------------------------------------------------------------
 def calibrate(judge: Judge, labels: list[Label], out: str | Path | None = None) -> dict[str, Any]:
     """Judge every calibration-labelled item and measure the judge against the humans."""
-    usable = [lab for lab in labels if lab.output or lab.output == ""]
+    usable = [lab for lab in labels if lab.human is not None and (lab.output or lab.output == "")]
     human, pred, weights = [], [], []
     disagreements = []
     for lab in usable:
@@ -245,10 +239,68 @@ def tool_usage_shift(base_cases: dict[str, list[Trace]], cand_cases: dict[str, l
     return out
 
 
+
+
+def _serving_drift(base: RunSet, cand: RunSet) -> list[str]:
+    """Requested model -> served model per run. A different served snapshot for the same requested model means
+    the provider changed underneath the recordings, so part of the difference is not the code change."""
+    def served(run: RunSet) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = defaultdict(set)
+        for t in run.traces:
+            for s_ in t.llm_calls():
+                req = s_.attributes.get("gen_ai.request.model")
+                resp = s_.attributes.get("gen_ai.response.model")
+                if req and resp:
+                    out[str(req)].add(str(resp))
+        return out
+    b, c = served(base), served(cand)
+    return [f"{m}: served {', '.join(sorted(b[m]))} on the baseline, {', '.join(sorted(c[m]))} on the PR"
+            for m in sorted(set(b) & set(c)) if b[m] != c[m]]
+
+
+def _probe_cache(cfg: Config) -> Path | None:
+    return Path(cfg.judgments).with_name("probes.json") if cfg.judgments else None
+
+
+def _probes(cfg: Config, judge: Judge, traces: list[Trace], verdicts: dict[str, Verdict]) -> tuple[Any, str]:
+    """Invariance probes cost ~2 × sample model calls, so by default they run once per judge fingerprint and
+    are cached next to the judgments. Returns (report dict or None, how)."""
+    mode = cfg.protocol.probes
+    if mode == "off":
+        return None, "off"
+    cache_path = _probe_cache(cfg)
+    cache: dict[str, Any] = {}
+    if cache_path and cache_path.exists():
+        try:
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        except ValueError:
+            cache = {}
+    if mode == "on_change" and judge.fp in cache:
+        return cache[judge.fp], "cached"
+    try:
+        rep = run_probes(judge, traces, verdicts).as_dict()
+    except JudgeError as exc:
+        return {"error": str(exc)}, "unavailable"
+    if cache_path:
+        cache[judge.fp] = rep
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(cache, indent=1), encoding="utf-8")
+    return rep, "ran"
+
+
+def look_alpha(alpha: float, look: int) -> float:
+    """Error budget for the k-th look at the same change (k = 1, 2, ...): α·2/(k(k+1)). The first look gets the
+    full α; the family-wise error over any number of looks stays below 2α, so re-running until green stops
+    being a lottery ticket."""
+    k = max(1, int(look))
+    return alpha * 2 / (k * (k + 1))
+
+
 def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None,
              labels: list[Label] | None = None, blame: dict[str, Any] | None = None,
-             progress: Any = None) -> dict[str, Any]:
-    gate = cfg.gate
+             progress: Any = None, protocol_diff: ProtocolDiff | None = None, look: int = 1,
+             receipt: bool = True) -> dict[str, Any]:
+    proto = cfg.protocol
     judge = judge or Judge(cfg.judge, cfg.judgments)
     labels = labels if labels is not None else load_labels(cfg.labels)
     _distinct_labels(base, cand)
@@ -260,6 +312,8 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         raise ValueError("need at least two cases present in both runs")
     idx = {c: i for i, c in enumerate(paired)}
     n = len(paired)
+    alpha = look_alpha(proto.alpha, look)  # one-sided
+    alpha2 = 2 * alpha  # the two-sided level the interval helpers take
 
     # 1. judge every trace (cached)
     verdicts: dict[str, Verdict] = {}
@@ -273,8 +327,10 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
     by_key: dict[str, list[Label]] = defaultdict(list)
     for lab in labels:
         by_key[lab.key].append(lab)
+    unsure = {"base": 0, "cand": 0}
 
-    def arm(run: RunSet, cases: dict[str, list[Trace]]) -> tuple[ArmData, np.ndarray, list[tuple[int, int]]]:
+    def arm(run: RunSet, cases: dict[str, list[Trace]], side: str
+            ) -> tuple[ArmData, np.ndarray, list[tuple[int, int, float]]]:
         rows_case, f, xi, pi, y, judged_pairs = [], [], [], [], [], []
         for c in paired:
             for t in cases[c]:
@@ -282,16 +338,19 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                 v = verdicts[t.trace_id]
                 f.append(1.0 if v.passed else 0.0)
                 # a sampled label belongs to exactly one item of exactly one run (inclusion probabilities are
-                # per item); calibration labels and labels from other runs never enter the PPI estimator
+                # per item); calibration labels and labels from other runs never enter the estimator
                 sample = [lab for lab in by_key.get(t.item_key, []) if lab.run_id == run.run_id and lab.pi
                           and lab.case_id == t.case_id and lab.repeat == t.repeat]
                 if sample:
+                    lab = sample[-1]
                     xi.append(1)
-                    pi.append(float(sample[-1].pi or 1.0))
-                    y.append(sample[-1].human)
-                    # judge accuracy on this version, inverse-probability weighted: the sample over-draws the
-                    # items the judge is likely to get wrong, so unweighted rates would be biased
-                    judged_pairs.append((sample[-1].human, int(v.passed), 1.0 / float(sample[-1].pi or 1.0)))
+                    pi.append(float(lab.pi or 1.0))
+                    if lab.human is None:  # "?" — counted at its worst case for the change: pass before, fail after
+                        unsure[side] += 1
+                        y.append(1 if side == "base" else 0)
+                    else:
+                        y.append(lab.human)
+                        judged_pairs.append((lab.human, int(v.passed), 1.0 / float(lab.pi or 1.0)))
                 else:
                     xi.append(0)
                     pi.append(1.0)
@@ -301,12 +360,11 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         counts = np.bincount(data.case, minlength=n)
         return data, sums / np.maximum(counts, 1), judged_pairs
 
-    base_arm, base_means, base_pairs = arm(base, base_cases)
-    cand_arm, cand_means, cand_pairs = arm(cand, cand_cases)
+    base_arm, base_means, base_pairs = arm(base, base_cases, "base")
+    cand_arm, cand_means, cand_pairs = arm(cand, cand_cases, "cand")
     m_base, m_cand = int(base_arm.labelled.sum()), int(cand_arm.labelled.sum())
 
     # 3. calibration
-    calib_doc = None
     calib_status = "missing"
     quality: JudgeQuality | None = None
     if cfg.calibration and Path(cfg.calibration).exists():
@@ -317,90 +375,150 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         else:
             calib_status = "stale"
 
-    # 4. estimates
-    est: dict[str, Estimate] = {
-        "raw_base": raw_arm(base_means, gate.alpha), "raw_cand": raw_arm(cand_means, gate.alpha),
-        "raw_delta": raw_delta(base_means, cand_means, gate.alpha),
-    }
+    # 4. estimates (every available estimator is reported; one is used)
+    est: dict[str, Estimate] = {}
+    raw = E.estimate(base_arm, cand_arm, n, alpha, proto.estimand, "raw")
+    est.update(raw_base=raw.base, raw_cand=raw.cand, raw_delta=raw.delta)
     if quality is not None and quality.m0 and quality.m1:
-        p_b = float(base_arm.f.mean())
-        p_c = float(cand_arm.f.mean())
-        est["rg_base"] = lang_reiczigel(p_b, n, quality.q0, quality.m0, quality.q1, quality.m1, gate.alpha)
-        est["rg_cand"] = lang_reiczigel(p_c, n, quality.q0, quality.m0, quality.q1, quality.m1, gate.alpha)
-        est["rg_delta"] = rg_delta(base_means, cand_means, quality, gate.alpha)
-    if m_base >= gate.min_labels and m_cand >= gate.min_labels:
-        est["ppi_base"] = ppi_arm(base_arm, n, gate.alpha)
-        est["ppi_cand"] = ppi_arm(cand_arm, n, gate.alpha)
-        est["ppi_delta"] = ppi_delta(base_arm, cand_arm, n, gate.alpha)
+        p_b, p_c = float(base_arm.f.mean()), float(cand_arm.f.mean())
+        est["rg_base"] = lang_reiczigel(p_b, n, quality.q0, quality.m0, quality.q1, quality.m1, alpha2)
+        est["rg_cand"] = lang_reiczigel(p_c, n, quality.q0, quality.m0, quality.q1, quality.m1, alpha2)
+        kb_ = Counter(len(v) for v in base_cases.values()).most_common(1)[0][0]
+        est["rg_delta"] = rg_delta(base_means, cand_means, quality, alpha2, repeats=kb_)
+    ppi: E.EngineResult | None = None
+    if m_base >= proto.min_labels and m_cand >= proto.min_labels:
+        ppi = E.estimate(base_arm, cand_arm, n, alpha, proto.estimand,
+                         "labels_only" if proto.method == "labels_only" else "ppi", proto.lambda_mode)
+        est.update(ppi_base=ppi.base, ppi_cand=ppi.cand, ppi_delta=ppi.delta)
 
-    method = gate.method
-    if method == "auto":
+    method = proto.method
+    if method in ("auto", "labels_only"):
         method = "ppi" if "ppi_delta" in est else "rg" if "rg_delta" in est else "raw"
+    method_reason = ""
     if f"{method}_delta" not in est:
-        method_reason = f"requested method '{method}' is unavailable; fell back to raw"
+        method_reason = f"requested method '{method}' is unavailable (too few labels or no current calibration); "
         method = "raw"
+    if method == "ppi" and ppi is not None:
+        method_reason += (f"{m_base} + {m_cand} human labels drawn from these two runs correct the AI grader on each "
+                          f"version separately ({ppi.selection_reason})")
+    elif method == "rg" and quality is not None:
+        method_reason += (f"Rogan–Gladen correction from a shared calibration set (m0={quality.m0}, m1={quality.m1}); "
+                          "assumes the grader errs the same way on both versions")
     else:
-        method_reason = {
-            "ppi": f"per-version PPI++ with {m_base} + {m_cand} human labels sampled from these runs; does not assume "
-                   "the judge errs the same way on both versions",
-            "rg": f"Rogan–Gladen with a shared calibration set (m0={quality.m0}, m1={quality.m1}); assumes the judge's "
-                  "error rates transfer to both versions" if quality else "",
-            "raw": "no current calibration and too few sampled labels: the judge's verdicts are used as truth "
-                   "(uncalibrated)",
-        }[method]
+        method_reason += "no human labels: the AI grader's verdicts are taken as truth (uncalibrated, advisory)"
+    calibrated = method in ("ppi", "rg")
     delta, cand_est, base_est = est[f"{method}_delta"], est[f"{method}_cand"], est[f"{method}_base"]
-    decision = decide(delta, gate.margin, n, gate.floor, cand_est, labels=m_base + m_cand or None)
+    decision = E.decide(delta.lo, delta.hi, delta.estimate, proto.margin, proto.estimand)
+    if proto.floor is not None and decision.verdict != "REGRESSION":
+        if cand_est.hi < proto.floor:
+            decision = E.Decision("REGRESSION", f"the PR's pass rate (≤ {cand_est.hi:.0%}) is below the "
+                                                f"{proto.floor:.0%} floor", proto.margin,
+                                  f"Below the minimum quality bar: at most {cand_est.hi:.0%} of answers pass "
+                                  f"(the floor is {proto.floor:.0%}).")
+        elif cand_est.lo < proto.floor and decision.verdict == "PASS":
+            decision = E.Decision("INCONCLUSIVE", f"the PR's pass rate may be below the {proto.floor:.0%} floor "
+                                                  f"(lower bound {cand_est.lo:.0%})", proto.margin,
+                                  f"Can't confirm the PR stays above the {proto.floor:.0%} quality floor yet.")
+    reps = Counter(len(v) for v in cand_cases.values())
+    repeats = reps.most_common(1)[0][0] if reps else 1
+    cost_per_run = 0.0
+    if decision.verdict == "INCONCLUSIVE":
+        pricing = cfg.pricing or DEFAULT_PRICING
+        costs = [_cost(t, pricing) for t in cand.traces]
+        cost_per_run = float(np.mean(costs)) if costs else 0.0
+        decision.next_action = E.next_action(delta, proto.margin, n, repeats, m_base + m_cand, proto.estimand,
+                                             cost_per_run)
 
-    # 5. judge health
+    # 5. coverage receipt: how often this exact design would wrongly approve a change that is `margin` worse
+    receipt_doc: dict[str, Any] | None = None
+    if receipt and proto.receipt_sims > 0 and method in ("raw", "ppi"):
+        q_any = quality
+        sens = (q_any.q1, q_any.q1) if q_any and not math.isnan(q_any.q1) else (1.0, 1.0)
+        spec = (q_any.q0, q_any.q0) if q_any and not math.isnan(q_any.q0) else (1.0, 1.0)
+        pib = pic = None
+        if method == "ppi":
+            pib = np.full(len(base_arm.f), max(m_base / max(len(base_arm.f), 1), 1e-3))
+            pic = np.full(len(cand_arm.f), max(m_cand / max(len(cand_arm.f), 1), 1e-3))
+        kb = Counter(len(v) for v in base_cases.values()).most_common(1)[0][0]
+        receipt_doc = E.coverage_receipt(base_means, kb, repeats, sens, spec, pib, pic, proto.margin, alpha,
+                                         proto.estimand, method, proto.lambda_mode, sims=proto.receipt_sims)
+        receipt_doc["assumes"] = ("grader accuracy from the calibration set" if q_any else
+                                  "a perfectly accurate grader (no calibration set): real error is higher") + \
+                                 ("; labels modelled as a uniform sample at the observed rate" if method == "ppi" else "")
+    elif receipt and proto.receipt_sims > 0:
+        receipt_doc = {"unavailable": "not simulated for the shared-calibration (Rogan–Gladen) estimator"}
+
+    # 6. judge health
     checks: list[dict[str, Any]] = []
+    if receipt_doc and "false_pass_at_boundary" in receipt_doc:
+        fp, sims_ = receipt_doc["false_pass_at_boundary"], receipt_doc["sims"]
+        if fp > alpha + 2 * math.sqrt(alpha * (1 - alpha) / max(sims_, 1)):
+            checks.append({"id": "RECEIPT_ABOVE_TARGET", "status": "warn",
+                           "message": f"this design wrongly approves a {100 * proto.margin:.0f}-point regression "
+                                      f"{100 * fp:.1f}% of the time, above the {100 * alpha:.1f}% target (pass rates "
+                                      "near 0 or 100% skew the interval); more repeats or cases bring it down"})
     if calib_status == "stale":
         checks.append({"id": "CALIBRATION_STALE", "status": "fail" if method == "rg" else "warn",
-                       "message": "the judge changed since calibration (model, rubric, prompt or function); "
+                       "message": "the grader changed since calibration (model, rubric, prompt or function); "
                                   "re-run `calibragate calibrate`"})
-    elif calib_status == "missing":
+    elif calib_status == "missing" and method != "ppi":
         checks.append({"id": "CALIBRATION_MISSING", "status": "warn",
-                       "message": "no calibration set: the judge's sensitivity and specificity are unknown"})
+                       "message": "no human labels: the AI grader's accuracy is unknown, so this result is advisory"})
     if quality is not None:
-        if not math.isnan(quality.kappa) and quality.kappa < gate.min_kappa:
+        if not math.isnan(quality.kappa) and quality.kappa < proto.min_kappa:
             checks.append({"id": "JUDGE_AGREEMENT_LOW", "status": "fail",
-                           "message": f"Cohen's κ = {quality.kappa:.2f} < {gate.min_kappa:.2f} against human labels"})
+                           "message": f"Cohen's κ = {quality.kappa:.2f} < {proto.min_kappa:.2f} against human labels"})
         else:
             checks.append({"id": "JUDGE_AGREEMENT", "status": "pass",
                            "message": f"κ = {quality.kappa:.2f}, sensitivity {quality.q1:.0%}, "
                                       f"specificity {quality.q0:.0%} (m = {quality.n})"})
-        if quality.youden_ci[0] < gate.min_youden:
+        if quality.youden_ci[0] < proto.min_youden:
             checks.append({"id": "JUDGE_WEAK", "status": "warn",
-                           "message": f"Youden's J lower bound {quality.youden_ci[0]:.2f} < {gate.min_youden:.2f}: "
+                           "message": f"Youden's J lower bound {quality.youden_ci[0]:.2f} < {proto.min_youden:.2f}: "
                                       "corrections will have wide intervals"})
+    if unsure["base"] or unsure["cand"]:
+        checks.append({"id": "LABELS_UNSURE", "status": "warn",
+                       "message": f"{unsure['base'] + unsure['cand']} label(s) marked '?' are counted at their worst "
+                                  "case (pass before, fail after)"})
+
     def weighted_quality(pairs: list[tuple[int, int, float]]) -> JudgeQuality | None:
         if len(pairs) < 6:
             return None
         h, j, w = zip(*pairs, strict=True)
-        return judge_quality(h, j, gate.alpha, weights=np.array(w))
+        return judge_quality(h, j, alpha2, weights=np.array(w))
 
     q_base_s, q_cand_s = weighted_quality(base_pairs), weighted_quality(cand_pairs)
     dj = None
     if q_base_s and q_cand_s and q_base_s.m0 and q_base_s.m1 and q_cand_s.m0 and q_cand_s.m1:
-        dj = delta_youden(q_base_s, q_cand_s, gate.alpha)
+        dj = delta_youden(q_base_s, q_cand_s, alpha2)
         if dj["lo"] > 0 or dj["hi"] < 0:
             checks.append({"id": "JUDGE_SHIFT", "status": "warn",
-                           "message": f"the judge's accuracy differs between versions (ΔJ = {dj['delta']:+.2f}, "
+                           "message": f"the grader's accuracy differs between versions (ΔJ = {dj['delta']:+.2f}, "
                                       f"CI [{dj['lo']:+.2f}, {dj['hi']:+.2f}]); shared-calibration corrections are not "
                                       "trustworthy here" + ("" if method == "ppi" else " — collect sampled labels")})
-    probes = None
-    if gate.probes:
-        probes = run_probes(judge, [t for c in paired for t in cand_cases[c]], verdicts)
-        if probes.drift:
+    probes, probes_how = _probes(cfg, judge, [t for c in paired for t in cand_cases[c]], verdicts)
+    if probes and "error" not in probes:
+        when = " (cached for this grader)" if probes_how == "cached" else ""
+        if probes["drift"]:
             checks.append({"id": "JUDGE_DRIFT_DETECTED", "status": "fail",
-                           "message": f"judge flipped on invariance probes: verbosity {probes.verbosity_rate:.0%}, "
-                                      f"consistency {probes.consistency_rate:.0%} "
-                                      f"(tolerance {probes.max_flip_rate:.0%})"})
+                           "message": f"grader flipped on invariance probes{when}: verbosity "
+                                      f"{probes['verbosity_rate']:.0%}, consistency {probes['consistency_rate']:.0%} "
+                                      f"(tolerance {probes['max_flip_rate']:.0%})"})
         else:
             checks.append({"id": "JUDGE_PROBES", "status": "pass",
-                           "message": f"invariance probes held: verbosity {probes.verbosity_flips}/{probes.verbosity_n} "
-                                      f"flips, consistency {probes.consistency_flips}/{probes.consistency_n}"})
+                           "message": f"invariance probes held{when}: verbosity {probes['verbosity_flips']}/"
+                                      f"{probes['verbosity_n']} flips, consistency {probes['consistency_flips']}/"
+                                      f"{probes['consistency_n']}"})
+    elif probes_how == "unavailable":
+        checks.append({"id": "JUDGE_PROBES", "status": "warn",
+                       "message": "invariance probes not run: no cached probe verdicts for this grader (offline)"})
+    drift = _serving_drift(base, cand)
+    if drift:
+        checks.append({"id": "ENVIRONMENT_DRIFT", "status": "warn",
+                       "message": "the provider served a different model snapshot between the two recordings ("
+                                  + "; ".join(drift[:3]) + "): part of the difference may not be your change"})
 
-    # 6. contracts
+    # 7. contracts
     contract_doc = contract_mod.load(cfg.contract) if cfg.contract and Path(cfg.contract).exists() else None
     contract_part: dict[str, Any] = {"path": cfg.contract, "present": contract_doc is not None}
     new_errors: list[dict[str, Any]] = []
@@ -418,15 +536,13 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                     new_errors.append({"case_id": c, "repeat": r, "rule": v.rule, "message": v.message, "span": v.span})
         contract_part.update(base=contract_mod.summarize(viol_b), cand=contract_mod.summarize(viol_c),
                              new_errors=new_errors[:200], new_error_cases=len({e["case_id"] for e in new_errors}))
-
-    # 6b. behaviour shift: tools the agent stopped (or started) using, run-level and paired by case
     shift_sev = ((contract_doc or {}).get("tools") or {}).get("severity", {}).get("usage_shift", "warn") \
         if contract_doc else "warn"
-    shifts = tool_usage_shift(base_cases, cand_cases, paired, gate.alpha)
+    shifts = tool_usage_shift(base_cases, cand_cases, paired, alpha2)
     contract_part["usage_shift"] = {"severity": shift_sev, "tools": shifts}
     shift_fail = [x for x in shifts if x["significant"]] if shift_sev == "error" else []
 
-    # 7. cases
+    # 8. cases
     cases_out = []
     traces_out: dict[str, Any] = {}
     status_count: Counter = Counter()
@@ -438,7 +554,6 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         status = ("regressed" if rc < rb and rc < 0.5 <= rb else "improved" if rc > rb and rb < 0.5 <= rc
                   else "flaky" if 0 < rb < 1 or 0 < rc < 1 else "same_pass" if rb == 1 else "same_fail")
         status_count[status] += 1
-        # representative pair for the diff view
         b_rep = next((t for t in bt if verdicts[t.trace_id].passed), bt[0])
         c_rep = next((t for t in ct if not verdicts[t.trace_id].passed), ct[0])
         pairs = align(b_rep, c_rep)
@@ -471,53 +586,94 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                            "addr": p.cand_addr or p.base_addr} for p in pairs],
             }
 
-    # 8. overall verdict
-    blocking = []
-    overall = decision.verdict
-    contract_fail = bool(new_errors or shift_fail) and "contract" in gate.fail_on
-    if contract_fail:
-        if new_errors:
-            blocking.append(f"{contract_part['new_error_cases']} case(s) break error-level contract rules that held on "
-                            "the baseline")
-        for x in shift_fail:
-            blocking.append(f"tool '{x['tool']}' usage shifted {x['base']:.0%} → {x['cand']:.0%} of runs")
-        overall = "REGRESSION"
+    # 9. outcome
+    reasons: list[str] = []
+    contract_fail = bool(new_errors or shift_fail)
+    if new_errors:
+        reasons.append(f"{contract_part['new_error_cases']} case(s) break error-level contract rules that held on "
+                       "the baseline")
+    for x in shift_fail:
+        reasons.append(f"tool '{x['tool']}' usage shifted {x['base']:.0%} → {x['cand']:.0%} of runs")
     judge_fail = [c for c in checks if c["status"] == "fail"]
-    if judge_fail and "judge" in gate.fail_on:
-        blocking.extend(c["message"] for c in judge_fail)
-    if overall == "REGRESSION":
-        exit_code = EXIT["REGRESSION"]
-    elif judge_fail and "judge" in gate.fail_on:
-        exit_code = EXIT["JUDGE"]
-    elif overall == "INCONCLUSIVE" and "inconclusive" in gate.fail_on:
-        exit_code = EXIT["INCONCLUSIVE"]
+    reasons += [c["message"] for c in judge_fail]
+    changed = bool(protocol_diff and protocol_diff.changed)
+    if changed:
+        reasons += [f"protocol: {r}" for r in protocol_diff.reasons]  # type: ignore[union-attr]
+    stat = decision.verdict
+    if stat == "REGRESSION":
+        outcome = "REGRESSION"
+    elif contract_fail:
+        outcome = "CONTRACT_VIOLATION"
+    elif judge_fail:
+        outcome = "JUDGE_UNTRUSTED"
+    elif changed:
+        outcome = "PROTOCOL_CHANGE"
+    elif stat == "INCONCLUSIVE":
+        outcome = "NOT_ENOUGH_EVIDENCE"
+    elif not calibrated:
+        outcome = "JUDGE_UNTRUSTED" if proto.zero_labels == "block" else "ADVISORY"
+        if outcome == "JUDGE_UNTRUSTED":
+            reasons.append(f"the '{proto.profile}' profile needs a human-checked grader, but this verdict rests on "
+                           "raw AI-grader verdicts (no usable labels or calibration)")
     else:
-        exit_code = 0
+        outcome = "PASS"
+    fail_on = set(proto.fail_on)
+    blocking = {
+        "PASS": False, "ADVISORY": False, "PROTOCOL_CHANGE": True,
+        "REGRESSION": "regression" in fail_on, "CONTRACT_VIOLATION": "contract" in fail_on,
+        "JUDGE_UNTRUSTED": "judge" in fail_on or (not calibrated and proto.zero_labels == "block"),
+        "NOT_ENOUGH_EVIDENCE": proto.inconclusive == "block" or "inconclusive" in fail_on,
+    }[outcome]
+    exit_code = EXIT[outcome] if blocking else (0 if outcome == "PASS" else EXIT["ADVISORY"])
+    certifying = outcome == "PASS" and calibrated and not changed
+    plain = {
+        "PASS": decision.plain,
+        "REGRESSION": decision.plain if stat == "REGRESSION" else "Worse: see the reasons below.",
+        "NOT_ENOUGH_EVIDENCE": decision.plain,
+        "CONTRACT_VIOLATION": "The agent broke a rule it followed before (see below), whatever the pass rate says.",
+        "JUDGE_UNTRUSTED": "The AI grader can't be trusted for this change, so no verdict was certified.",
+        "PROTOCOL_CHANGE": "This PR changes how it is graded. It was graded under main's rules instead; a code owner "
+                           "has to approve the rule change.",
+        "ADVISORY": decision.plain.replace("Safe to merge", "Looks fine") + " No human has checked the AI grader yet, "
+                    "so this is advisory, not a certified pass.",
+    }[outcome]
 
     def run_info(run: RunSet, cases: dict[str, list[Trace]]) -> dict[str, Any]:
-        reps = Counter(len(v) for v in cases.values())
+        reps_ = Counter(len(v) for v in cases.values())
         return {"label": run.label, "run_id": run.run_id, "meta": run.meta, "traces": len(run.traces),
-                "cases": len(cases), "repeats": reps.most_common(1)[0][0] if reps else 0}
+                "cases": len(cases), "repeats": reps_.most_common(1)[0][0] if reps_ else 0}
 
+    decision_dict = {"verdict": stat, "reason": decision.reason, "plain": decision.plain, "margin": proto.margin,
+                     "next_action": decision.next_action}
+    if decision.next_action and decision.next_action.get("type") == "add_cases":
+        decision_dict["needed_cases"] = decision.next_action["quantity"]
     return {
         "tool": {"name": "calibragate", "version": __version__},
         "title": cfg.title, "created": time.time(),
         "base": run_info(base, base_cases), "cand": run_info(cand, cand_cases),
         "cases_paired": n, "cases_only_base": only_base, "cases_only_cand": only_cand,
-        "alpha": gate.alpha, "margin": gate.margin, "floor": gate.floor,
-        "method": method, "method_reason": method_reason,
+        "alpha": alpha, "alpha_nominal": proto.alpha, "look": look, "margin": proto.margin, "floor": proto.floor,
+        "estimand": proto.estimand, "profile": proto.profile,
+        "method": method, "method_reason": method_reason, "calibrated": calibrated,
         "estimates": {k: v.as_dict() for k, v in est.items()},
         "estimate": {"base": base_est.as_dict(), "cand": cand_est.as_dict(), "delta": delta.as_dict()},
-        "decision": decision.as_dict(),
-        "verdict": overall, "blocking": blocking, "exit_code": exit_code,
+        "decision": decision_dict,
+        "verdict": outcome, "blocking": reasons if blocking else [], "exit_code": exit_code,
+        "outcome": {"outcome": outcome, "certifying": certifying, "blocking": blocking, "reasons": reasons,
+                    "next_action": decision.next_action, "plain_language": plain},
+        "protocol": {"digest": proto.digest, "source": proto.source, "layout": proto.layout,
+                     "read_from": f"merge-base {protocol_diff.commit[:12]}" if protocol_diff and protocol_diff.base_files
+                     else "working tree", "changed_in_this_change": changed,
+                     "reasons": protocol_diff.reasons if protocol_diff else [], "rules": proto.as_dict()},
+        "receipt": receipt_doc,
         "judge": {
             "fingerprint": judge.fp, "type": cfg.judge.type, "model": cfg.judge.model if cfg.judge.type == "llm"
             else cfg.judge.function, "calls": judge.calls,
             "calibration": {"status": calib_status, "quality": quality.as_dict() if quality else None},
             "sample_quality": {"base": q_base_s.as_dict() if q_base_s else None,
                                "cand": q_cand_s.as_dict() if q_cand_s else None, "delta_j": dj},
-            "labels": {"base": m_base, "cand": m_cand, "total": len(labels)},
-            "probes": probes.as_dict() if probes else None, "checks": checks,
+            "labels": {"base": m_base, "cand": m_cand, "total": len(labels), "unsure": unsure},
+            "probes": probes, "probes_run": probes_how, "checks": checks,
         },
         "contract": contract_part,
         "metrics": {"base": run_metrics(base, cfg.pricing or DEFAULT_PRICING),

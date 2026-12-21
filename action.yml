@@ -1,50 +1,73 @@
 name: CalibraGate
-description: Statistically calibrated regression gate for AI agents. Compares two runs, posts a sticky PR comment and uploads an interactive HTML report.
+description: Statistically honest merge gate for AI agents. Grades a PR's recorded run against main's under main's rules, comments on the PR and uploads a report.
 author: Akshat Kothari
 branding:
   icon: activity
   color: red
 
 inputs:
-  baseline:
-    description: "Cassette of the base branch (JSONL or OTLP JSON), relative to working-directory"
-    required: true
   candidate:
-    description: "Cassette of the pull request, relative to working-directory"
+    description: "The PR's cassette (JSONL or OTLP JSON), relative to working-directory"
     required: true
+  baseline:
+    description: "Main's cassette. Default: the same path read from the base branch (git show origin/<base>:<candidate>)"
+    default: ""
   config:
-    description: "Path to calibragate.yaml, relative to working-directory"
-    default: calibragate.yaml
+    description: "evals/gate.toml or calibragate.yaml. Default: auto-detect"
+    default: ""
+  agent:
+    description: "module:function of the agent. When set, the cassette is replayed first and a stale recording fails with STALE (exit 4)"
+    default: ""
+  cases:
+    description: "Cases file for the freshness replay (default: the one in the config)"
+    default: ""
+  freshness:
+    description: "strict: a stale cassette blocks; off: skip the replay check"
+    default: "strict"
+  fix-hint:
+    description: "How to re-record, shown in the STALE comment"
+    default: ""
+  baseline-ref:
+    description: "Read the grading rules from the merge base with this ref. Default on pull requests: origin/<base branch>. 'none' disables"
+    default: ""
+  blame-file:
+    description: "blame.json from `calibragate blame --json`, computed where models are reachable"
+    default: ""
+  offline:
+    description: "Grade only from the committed judgment cache; a missing verdict is an error, never a model call"
+    default: "true"
+  fail-on-advisory:
+    description: "Also fail the job on ADVISORY (a result no human has checked). Default: warn only"
+    default: "false"
+  args:
+    description: "Extra arguments for `calibragate check`, e.g. \"--receipt-sims 4000\""
+    default: ""
+  comment:
+    description: "Post or update a sticky PR comment on every outcome, errors included (needs pull-requests: write)"
+    default: "true"
+  version:
+    description: "pip requirement to install, e.g. \"calibragate==0.3.0\" or \"git+https://github.com/OWNER/calibragate@<sha>\""
+    default: "calibragate==0.3.0"
   working-directory:
     description: "Directory the paths above are relative to"
     default: "."
-  blame-file:
-    description: "blame.json from `calibragate blame --json`, computed where models are reachable. Without it the report shows first-divergence (heuristic) blame."
-    default: ""
-  offline:
-    description: "Judge only from the committed judgment cache; a missing verdict fails the step instead of calling a model"
-    default: "true"
-  args:
-    description: "Extra arguments for `calibragate eval`, e.g. \"--margin 0.02 --fail-on-inconclusive\""
-    default: ""
-  comment:
-    description: "Post or update a sticky PR comment (needs `pull-requests: write`)"
-    default: "true"
-  version:
-    description: "pip requirement to install, e.g. \"calibragate==0.2.0\" or \"git+https://github.com/OWNER/calibragate@v0.2.0\""
-    default: "calibragate"
   python-version:
+    description: "Python used to run CalibraGate"
     default: "3.12"
 
 outputs:
   verdict:
-    description: "PASS, REGRESSION or INCONCLUSIVE"
-    value: ${{ steps.eval.outputs.verdict }}
+    description: "PASS, REGRESSION, NOT_ENOUGH_EVIDENCE, JUDGE_UNTRUSTED, CONTRACT_VIOLATION, PROTOCOL_CHANGE, ADVISORY, STALE or ERROR"
+    value: ${{ steps.result.outputs.verdict }}
   delta:
     description: "Estimated change in true pass rate (fraction)"
-    value: ${{ steps.eval.outputs.delta }}
+    value: ${{ steps.result.outputs.delta }}
   exit-code:
-    value: ${{ steps.eval.outputs.exit_code }}
+    description: "CalibraGate's exit code (see the README)"
+    value: ${{ steps.result.outputs.exit_code }}
+  record:
+    description: "Path of the Gate Verdict Record (GVR v0 JSON)"
+    value: ${{ steps.result.outputs.record }}
 
 runs:
   using: composite
@@ -59,42 +82,105 @@ runs:
         CG_VERSION: ${{ inputs.version }}
       run: python -m pip install --quiet "$CG_VERSION"
 
-    - name: Evaluate
+    - name: Grade
       id: eval
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        CG_BASELINE: ${{ inputs.baseline }}
         CG_CANDIDATE: ${{ inputs.candidate }}
+        CG_BASELINE: ${{ inputs.baseline }}
         CG_CONFIG: ${{ inputs.config }}
+        CG_AGENT: ${{ inputs.agent }}
+        CG_CASES: ${{ inputs.cases }}
+        CG_FRESHNESS: ${{ inputs.freshness }}
+        CG_FIX: ${{ inputs.fix-hint }}
+        CG_BASE_REF: ${{ inputs.baseline-ref }}
         CG_BLAME: ${{ inputs.blame-file }}
         CG_OFFLINE: ${{ inputs.offline }}
         CG_ARGS: ${{ inputs.args }}
+        CG_EVENT_BASE: ${{ github.base_ref }}
+        CG_ATTEMPT: ${{ github.run_attempt }}
+        COLUMNS: "160"
       run: |
         set +e
         out="${RUNNER_TEMP}/calibragate"
         mkdir -p "$out"
-        extra=()
-        if [ -n "$CG_BLAME" ]; then extra+=(--blame-file "$CG_BLAME"); else extra+=(--blame); fi
-        if [ "$CG_OFFLINE" = "true" ]; then extra+=(--offline); fi
+        echo "dir=$out" >> "$GITHUB_OUTPUT"
         url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+        cfg=(); [ -n "$CG_CONFIG" ] && cfg=(--config "$CG_CONFIG")
+        ref="$CG_BASE_REF"
+        if [ -z "$ref" ] && [ -n "$CG_EVENT_BASE" ]; then ref="origin/$CG_EVENT_BASE"; fi
+
+        # 1. baseline: main's recording, unless given
+        base="$CG_BASELINE"
+        if [ -z "$base" ]; then
+          if [ -z "$ref" ] || [ "$ref" = "none" ]; then
+            echo "no baseline given and no base branch to read it from" > "$out/error.log"
+            echo "code=66" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          base="$out/baseline.jsonl"
+          if ! git show "$ref:./$CG_CANDIDATE" > "$base" 2> "$out/error.log"; then
+            echo "could not read $CG_CANDIDATE from $ref (is fetch-depth: 0 set on actions/checkout?)" >> "$out/error.log"
+            echo "code=66" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+        fi
+
+        # 2. freshness: the recording must have been made by this exact code
+        if [ -n "$CG_AGENT" ] && [ "$CG_FRESHNESS" != "off" ]; then
+          cases=(); [ -n "$CG_CASES" ] && cases=(--cases "$CG_CASES")
+          calibragate replay "$CG_AGENT" "$CG_CANDIDATE" "${cases[@]}" --strict --json "$out/replay.json" \
+            --md "$out/stale.md" --fix-hint "$CG_FIX" --run-url "$url" 2> >(tee "$out/error.log" >&2)
+          code=$?
+          if [ "$code" -ne 0 ]; then echo "code=$code" >> "$GITHUB_OUTPUT"; exit 0; fi
+        fi
+
+        # 3. the gate
+        extra=(--look "${CG_ATTEMPT:-1}")
+        [ -n "$ref" ] && extra+=(--baseline-ref "$ref")
+        if [ -n "$CG_BLAME" ]; then extra+=(--blame-file "$CG_BLAME"); else extra+=(--blame); fi
+        [ "$CG_OFFLINE" = "true" ] && extra+=(--offline)
         # shellcheck disable=SC2086
-        calibragate eval "$CG_BASELINE" "$CG_CANDIDATE" --config "$CG_CONFIG" "${extra[@]}" \
-          --report "$out/report.html" --md "$out/summary.md" --json "$out/result.json" \
-          --report-url "$url" $CG_ARGS
-        code=$?
+        calibragate check "$base" "$CG_CANDIDATE" "${cfg[@]}" "${extra[@]}" \
+          --report "$out/report.html" --md "$out/summary.md" --json "$out/result.json" --gvr "$out/gvr.json" \
+          --sarif "$out/calibragate.sarif" --junit "$out/junit.xml" --report-url "$url" $CG_ARGS \
+          2> >(tee "$out/error.log" >&2)
+        echo "code=$?" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Result
+      id: result
+      if: always()
+      shell: bash
+      env:
+        CODE: ${{ steps.eval.outputs.code }}
+        DIR: ${{ steps.eval.outputs.dir }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        code="${CODE:-70}"
         echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-        if [ -f "$out/result.json" ]; then
-          python - "$out/result.json" >> "$GITHUB_OUTPUT" <<'PY'
+        if [ "$code" = "4" ] && [ -f "$DIR/stale.md" ]; then
+          echo "verdict=STALE" >> "$GITHUB_OUTPUT"
+          cp "$DIR/stale.md" "$DIR/comment.md"
+        elif [ -f "$DIR/result.json" ]; then
+          python - "$DIR/result.json" >> "$GITHUB_OUTPUT" <<'PY'
         import json, sys
         r = json.load(open(sys.argv[1], encoding="utf-8"))
         print(f"verdict={r['verdict']}")
         print(f"delta={r['estimate']['delta']['estimate']:.4f}")
         PY
-          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "record=$DIR/gvr.json" >> "$GITHUB_OUTPUT"
+          cp "$DIR/summary.md" "$DIR/comment.md"
+        else
+          echo "verdict=ERROR" >> "$GITHUB_OUTPUT"
+          python - "$DIR" "$code" "$RUN_URL" <<'PY'
+        import pathlib, sys
+        from calibragate.report.markdown import render_error
+        d = pathlib.Path(sys.argv[1])
+        log = (d / "error.log").read_text(encoding="utf-8", errors="replace") if (d / "error.log").exists() else ""
+        (d / "comment.md").write_text(render_error(log or "no output", sys.argv[3], int(sys.argv[2])), encoding="utf-8")
+        PY
         fi
-        echo "dir=$out" >> "$GITHUB_OUTPUT"
-        exit 0
+        cat "$DIR/comment.md" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Upload report
       if: always()
@@ -104,14 +190,15 @@ runs:
         path: ${{ steps.eval.outputs.dir }}
 
     - name: Sticky PR comment
-      if: inputs.comment == 'true' && github.event_name == 'pull_request' && steps.eval.outputs.verdict != ''
+      if: always() && inputs.comment == 'true' && github.event_name == 'pull_request'
       continue-on-error: true  # fork PRs get a read-only token; the gate itself must not depend on commenting
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        BODY_FILE: ${{ steps.eval.outputs.dir }}/summary.md
+        BODY_FILE: ${{ steps.eval.outputs.dir }}/comment.md
         PR: ${{ github.event.pull_request.number }}
       run: |
+        [ -f "$BODY_FILE" ] || exit 0
         marker='<!-- calibragate:report -->'
         id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
           --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n1)
@@ -122,7 +209,18 @@ runs:
         fi
 
     - name: Gate
+      if: always()
       shell: bash
       env:
-        CODE: ${{ steps.eval.outputs.exit_code }}
-      run: exit "${CODE:-2}"
+        CODE: ${{ steps.result.outputs.exit_code }}
+        VERDICT: ${{ steps.result.outputs.verdict }}
+        STRICT_ADVISORY: ${{ inputs.fail-on-advisory }}
+      run: |
+        code="${CODE:-70}"
+        if [ "$code" = "10" ]; then
+          echo "::warning title=CalibraGate ${VERDICT}::not blocking; see the PR comment"
+          if [ "$STRICT_ADVISORY" = "true" ]; then exit 10; fi
+          exit 0
+        fi
+        [ "$code" = "0" ] || echo "::error title=CalibraGate ${VERDICT}::exit ${code}; see the PR comment"
+        exit "$code"

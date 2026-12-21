@@ -7,7 +7,7 @@
 <meta name="description" content="CalibraGate report: calibrated regression verdict, judge health, contract checks and counterfactual blame for an AI agent change.">
 <style>
 :root{
-  --paper:#F2F3EE; --panel:#FFFFFF; --sunk:#F7F8F4; --ink:#13161D; --ink2:#3B4250; --muted:#6B7280; --line:#E1E3DA; --line2:#CDD0C5;
+  --paper:#F2F3EE; --panel:#FFFFFF; --sunk:#F7F8F4; --ink:#13161D; --ink2:#3B4250; --muted:#5B6270; --line:#E1E3DA; --line2:#CDD0C5;
   --pass:#12805C; --pass-s:#E3F3EC; --fail:#C8352C; --fail-s:#FBE6E3; --inc:#5A49C6; --inc-s:#ECE9FB;
   --chg:#C98A12; --chg-s:#FBF1DC; --add:#0E8486; --add-s:#DDF2F2; --rem:#B5504A; --rem-s:#F8E4E2;
   --violet:#5A49C6; --mono:"JetBrains Mono",ui-monospace,"Cascadia Code",SFMono-Regular,Consolas,monospace;
@@ -51,15 +51,26 @@ section{margin-top:22px}
 .verdict{padding:22px 22px 20px;position:relative;color:#fff}
 .verdict.REGRESSION{background:linear-gradient(160deg,#C8352C,#9E241E)}
 .verdict.PASS{background:linear-gradient(160deg,#12805C,#0B5E43)}
-.verdict.INCONCLUSIVE{background:linear-gradient(160deg,#5A49C6,#3E3096)}
-.verdict .k{font:600 11px var(--mono);letter-spacing:1.6px;text-transform:uppercase;opacity:.8}
+.verdict.INCONCLUSIVE,.verdict.NOT_ENOUGH_EVIDENCE{background:linear-gradient(160deg,#5A49C6,#3E3096)}
+.verdict.CONTRACT_VIOLATION{background:linear-gradient(160deg,#B83A22,#8C2A17)}
+.verdict.JUDGE_UNTRUSTED{background:linear-gradient(160deg,#A8550F,#7E3F0A)}
+.verdict.PROTOCOL_CHANGE{background:linear-gradient(160deg,#1F6A8A,#154C64)}
+.verdict.ADVISORY{background:linear-gradient(160deg,#4B5262,#343946)}
+.verdict .code{font:600 11px var(--mono);letter-spacing:1px;margin-top:-4px;margin-bottom:10px}
+.verdict .plain{font-size:15px;line-height:1.45;font-weight:600;margin-bottom:8px}
+.verdict .vtag{display:inline-block;white-space:nowrap;margin-left:8px;padding:1px 8px;border-radius:999px;font:600 11px var(--mono);letter-spacing:.6px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.3);vertical-align:middle}
+.next{margin-top:12px;padding:10px 12px;border-radius:8px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);font-size:13px;line-height:1.45}
+.next b{display:block;font:600 10.5px var(--mono);letter-spacing:1.2px;text-transform:uppercase;opacity:.8;margin-bottom:2px}
+.prov{display:flex;flex-wrap:wrap;gap:8px 18px;font:12px var(--mono);color:var(--muted);margin-top:10px}
+.prov span b{color:var(--ink);font-weight:600}
+.verdict .k{font:600 11px var(--mono);letter-spacing:1.6px;text-transform:uppercase}
 .verdict .word{font:800 34px/1.05 var(--sans);letter-spacing:.5px;margin:8px 0 10px}
 .verdict .big{font:700 44px/1 var(--sans);letter-spacing:-1px;margin-top:16px}
 .verdict .big small{font:600 15px var(--sans);opacity:.85;margin-left:6px;letter-spacing:0}
 .verdict .ci{font:13px var(--mono);opacity:.9;margin-top:6px}
 .verdict .reason{font-size:13.5px;opacity:.95;line-height:1.45}
-.verdict .meth{display:inline-flex;gap:6px;align-items:center;margin-top:14px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:3px 10px;font:12px var(--mono)}
-.verdict .exit{position:absolute;top:18px;right:18px;font:11px var(--mono);opacity:.75}
+.verdict .meth{display:inline-flex;gap:6px;align-items:center;margin-top:14px;background:rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:3px 10px;font:12px var(--mono)}
+.verdict .exit{position:absolute;top:18px;right:18px;font:11px var(--mono)}
 .plot{padding:18px 22px 14px}
 .plot .t{display:flex;align-items:baseline;gap:10px;margin-bottom:6px}
 .plot .t .sub{margin-left:auto}
@@ -92,9 +103,9 @@ svg text{font-family:var(--sans)}
 .fill{position:absolute;left:0;top:0;bottom:0;background:var(--fail);border-radius:3px 0 0 3px}
 .fill.suff{background:repeating-linear-gradient(135deg,rgba(200,53,44,.22) 0 4px,rgba(200,53,44,.10) 4px 8px)}
 .bar .v{font:12px var(--mono);text-align:right;color:var(--ink2)}
-.tag{display:inline-block;font:600 10.5px var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:1px 6px;border-radius:4px;vertical-align:1px}
-.tag.remove{background:var(--add-s);color:var(--add)}.tag.restore{background:var(--chg-s);color:#8A5B00}.tag.joint{background:var(--inc-s);color:var(--inc)}
-.note{font-size:12.5px;color:var(--muted);margin-top:12px;line-height:1.5}
+.tag{display:inline-block;font:600 11px var(--mono);letter-spacing:.4px;text-transform:uppercase;padding:1px 6px;border-radius:4px;vertical-align:1px}
+.tag.remove{background:var(--add-s);color:#0A6768}.tag.restore{background:var(--chg-s);color:#8A5B00}.tag.joint{background:var(--inc-s);color:var(--inc)}
+.note{font-size:12.5px;color:var(--muted);margin-top:12px;line-height:1.5;max-width:68ch}
 
 /* judge */
 table{border-collapse:collapse;width:100%}
@@ -122,8 +133,8 @@ input.search{margin-left:auto;border:1px solid var(--line2);border-radius:8px;pa
 .pip{width:10px;height:10px;border-radius:2px;background:var(--line2)}
 .pip.p{background:var(--pass)}.pip.f{background:var(--fail)}
 .pip.h{outline:2px solid var(--ink);outline-offset:1px}
-.st{font:600 10.5px var(--mono);text-transform:uppercase;letter-spacing:.4px;padding:2px 6px;border-radius:4px;white-space:nowrap}
-.st.regressed{background:var(--fail-s);color:var(--fail)}.st.improved{background:var(--pass-s);color:var(--pass)}
+.st{font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.4px;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.st.regressed{background:var(--fail-s);color:#A8281F}.st.improved{background:var(--pass-s);color:var(--pass)}
 .st.flaky{background:var(--inc-s);color:var(--inc)}.st.same_pass{background:#EEF0EA;color:var(--muted)}.st.same_fail{background:#F3E9E8;color:#8A3B35}
 .inp{max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scroll{max-height:440px;overflow:auto}
@@ -141,13 +152,13 @@ input.search{margin-left:auto;border:1px solid var(--line2);border-radius:8px;pa
 .badge{width:20px;height:20px;border-radius:5px;display:flex;align-items:center;justify-content:center;font:700 11px var(--mono)}
 .badge.same{color:var(--muted)}.badge.changed{background:var(--chg-s);color:#8A5B00}.badge.added{background:var(--add-s);color:var(--add)}.badge.removed{background:var(--rem-s);color:var(--rem)}
 .op{font-size:10.5px;font-weight:700;letter-spacing:.4px;padding:1px 5px;border-radius:3px;background:#EEF0EA;color:var(--ink2);text-transform:uppercase}
-.op.chat{background:#ECE9FB;color:var(--violet)}.op.tool{background:#DDF2F2;color:var(--add)}.op.agent{background:#F1EEE4;color:#6B5A2E}
+.op.chat{background:#ECE9FB;color:var(--violet)}.op.tool{background:#DDF2F2;color:#0A6768}.op.agent{background:#F1EEE4;color:#6B5A2E}
 .err{color:var(--fail);font-weight:700}
-.rc{font:700 10px var(--mono);background:var(--fail);color:#fff;padding:1px 6px;border-radius:3px;letter-spacing:.4px;white-space:nowrap}
+.rc{font:700 11px var(--mono);background:var(--fail);color:#fff;padding:1px 6px;border-radius:3px;letter-spacing:.4px;white-space:nowrap}
 .detail{border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr}
 .detail .col{padding:12px 14px;min-width:0}
 .detail .col+.col{border-left:1px solid var(--line)}
-.detail h4{margin:0 0 6px;font:600 11px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
+.detail h3{margin:0 0 6px;font:600 11px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
 .detail pre{margin:0 0 12px;white-space:pre-wrap;word-break:break-word;font:12px/1.55 var(--mono);background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:8px 10px;max-height:240px;overflow:auto}
 del{background:#F9D5D1;color:#7A1F19;text-decoration:none;border-radius:2px}
 ins{background:#CFEEDF;color:#0B5E43;text-decoration:none;border-radius:2px}
@@ -159,9 +170,13 @@ ins{background:#CFEEDF;color:#0B5E43;text-decoration:none;border-radius:2px}
 footer{margin-top:34px;color:var(--muted);font-size:12.5px;line-height:1.6}
 footer .refs{columns:2;column-gap:28px}
 @media (max-width:980px){footer .refs{columns:1}}
+footer .refs p{break-inside:avoid;overflow-wrap:anywhere}
+footer p{max-width:72ch}
 .grid>*,.hero>*,.detail>*{min-width:0}
 .card>.bd{overflow-x:auto}
+.plot .chart{overflow-x:auto;-webkit-overflow-scrolling:touch}
 @media (max-width:720px){
+  .plot .chart svg{min-width:600px}
   .wrap{padding:0 14px}
   .runs,.brand small{display:none}
   .hero .verdict .word{font-size:28px}
@@ -185,7 +200,7 @@ footer .refs{columns:2;column-gap:28px}
     <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#F2F3EE"/><path d="M7 22a9 9 0 0 1 18 0" fill="none" stroke="#13161D" stroke-width="2.4" stroke-linecap="round"/><path d="M16 22 22 12" stroke="#C8352C" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="22" r="2.2" fill="#13161D"/><path d="M9.5 15.5l1.4 1.1M16 11.5v1.8M22.5 15.5l-1.4 1.1" stroke="#13161D" stroke-width="1.6" stroke-linecap="round"/></svg>
     <div>CalibraGate<br><small>agent regression report</small></div>
   </div>
-  <nav class="tabs"><a href="#verdict">Verdict</a><a href="#blame">Blame</a><a href="#judge">Judge</a><a href="#contract">Contract</a><a href="#cases">Cases</a></nav>
+  <nav class="tabs"><a href="#verdict">Verdict</a><a href="#blame">Blame</a><a href="#judge">Grader</a><a href="#contract">Contract</a><a href="#cases">Cases</a></nav>
   <div class="runs" id="runs"></div>
 </div></header>
 <main><div class="wrap" id="app"></div></main>
@@ -211,7 +226,10 @@ const pts = (x, d = 1) => (x == null || isNaN(x)) ? "–" : (x >= 0 ? "+" : "−
 const num = (x, d = 0) => (x == null || isNaN(x)) ? "–" : Number(x).toLocaleString(undefined, {maximumFractionDigits: d, minimumFractionDigits: d});
 const rel = (a, b) => (!a || a === 0) ? null : (b - a) / a;
 const short = site => { const segs = String(site || "").split("/").filter(x => !x.startsWith("invoke_workflow:case")).map(x => (x.split(":").slice(1).join(":") || x).replace(/#\d+$/, "")); return segs.slice(-2).join(" › ") || site; };
-const METHOD = {ppi: "PPI++ · per-version labels", rg: "Rogan–Gladen · shared calibration", raw: "raw judge · uncalibrated"};
+const METHOD = {ppi: "corrected with human labels", rg: "Rogan–Gladen · shared calibration", raw: "raw AI grader · not human-checked"};
+const TITLE = {PASS: "Safe to merge", REGRESSION: "Worse than main", NOT_ENOUGH_EVIDENCE: "Not enough evidence yet", INCONCLUSIVE: "Not enough evidence yet", JUDGE_UNTRUSTED: "Grader not trusted", CONTRACT_VIOLATION: "Breaks a rule", PROTOCOL_CHANGE: "Changes its own grading", ADVISORY: "Looks fine · advisory"};
+const VCOL = {PASS: "#12805C", REGRESSION: "#C8352C", CONTRACT_VIOLATION: "#B83A22", JUDGE_UNTRUSTED: "#A8550F", PROTOCOL_CHANGE: "#1F6A8A", ADVISORY: "#4B5262"};
+const LEVEL = Math.round(100 * (1 - 2 * (D.alpha ?? 0.025)));
 
 /* ---------------- header ---------------- */
 (function runs() {
@@ -222,17 +240,16 @@ const METHOD = {ppi: "PPI++ · per-version labels", rg: "Rogan–Gladen · share
 
 const app = $("#app");
 app.append(h("div", {},
-  h("div", {class: "kicker"}, "Pull-request gate"),
   h("h1", {}, D.title || `${D.cand.label} vs ${D.base.label}`),
-  h("div", {class: "sub"}, `${D.cases_paired} paired cases · ${D.cand.repeats} repeat(s) each · judge ${D.judge.model} · ${new Date(D.created * 1000).toLocaleString()}`)
+  h("div", {class: "sub"}, `${D.cases_paired} paired cases · ${D.cand.repeats} repeat(s) each · AI grader ${D.judge.model} · ${new Date(D.created * 1000).toLocaleString()}`)
 ));
 
 /* ---------------- verdict + forest plot ---------------- */
 function forest() {
   const E = D.estimates, rows = [];
-  if (E.raw_delta) rows.push({k: "raw", name: "Judge, uncorrected", e: E.raw_delta});
+  if (E.raw_delta) rows.push({k: "raw", name: "AI grader, uncorrected", e: E.raw_delta});
   if (E.rg_delta) rows.push({k: "rg", name: "Rogan–Gladen, shared calibration", e: E.rg_delta});
-  if (E.ppi_delta) rows.push({k: "ppi", name: "PPI++, per-version labels", e: E.ppi_delta});
+  if (E.ppi_delta) rows.push({k: "ppi", name: "Label-corrected, per-version labels", e: E.ppi_delta});
   const truth = D.ground_truth ? D.ground_truth.delta : null;
   const W = 720, rowH = 38, top = 24, left = 228, right = 70, H = top + rows.length * rowH + 34;
   let lo = Math.min(-D.margin, ...rows.map(r => r.e.lo), truth ?? 0), hi = Math.max(0.02, ...rows.map(r => r.e.hi), truth ?? 0);
@@ -249,7 +266,7 @@ function forest() {
   g.append(s("text", {x: W - right + 8, y: H - 12, "font-size": 11, fill: "#6B7280"}, "pts"));
   rows.forEach((r, i) => {
     const y = top + i * rowH + rowH / 2, chosen = r.k === D.method;
-    const col = chosen ? (D.verdict === "PASS" ? "#12805C" : D.verdict === "REGRESSION" ? "#C8352C" : "#5A49C6") : "#8B919C";
+    const col = chosen ? (VCOL[D.verdict] || "#5A49C6") : "#8B919C";
     if (chosen) g.append(s("rect", {x: 0, y: y - rowH / 2 + 3, width: W, height: rowH - 6, rx: 6, fill: "#13161D", "fill-opacity": .04}));
     g.append(s("text", {x: 12, y: y + 4, "font-size": 13, "font-weight": chosen ? 700 : 500, fill: chosen ? "#13161D" : "#3B4250"}, r.name));
     if (chosen) g.append(s("text", {x: 12, y: y + 17, "font-size": 10, fill: "#6B7280"}, "used for the verdict"));
@@ -265,27 +282,39 @@ function forest() {
 }
 
 (function hero() {
-  const dec = D.decision, est = D.estimate, V = D.verdict;
+  const dec = D.decision, est = D.estimate, V = D.verdict, O = D.outcome || {};
   const card = h("section", {id: "verdict", class: "card hero"});
+  const na = O.next_action;
   const left = h("div", {class: `verdict ${V}`},
-    h("div", {class: "k"}, "Verdict"), h("div", {class: "exit"}, `exit ${D.exit_code}`),
-    h("div", {class: "word"}, V),
+    h("div", {class: "k"}, "Verdict", O.blocking ? h("span", {class: "vtag"}, "BLOCKS MERGE") : null, O.certifying ? h("span", {class: "vtag"}, "CERTIFIED") : null),
+    h("div", {class: "exit"}, `exit ${D.exit_code}`),
+    h("div", {class: "word"}, TITLE[V] || V),
+    h("div", {class: "code"}, V),
+    h("div", {class: "plain"}, O.plain_language || dec.reason),
     h("div", {class: "reason"}, dec.reason),
     h("div", {class: "big"}, pts(est.delta.estimate), h("small", {}, "pts")),
-    h("div", {class: "ci"}, `95% CI [${pts(est.delta.lo)}, ${pts(est.delta.hi)}] · ${D.method === "raw" ? "judge" : "true"} pass rate ${pct(est.base.estimate)} → ${pct(est.cand.estimate)}`),
-    h("div", {class: "meth"}, METHOD[D.method] || D.method));
+    h("div", {class: "ci"}, `${LEVEL}% CI [${pts(est.delta.lo)}, ${pts(est.delta.hi)}] · ${D.method === "raw" ? "AI-grader" : "true"} pass rate ${pct(est.base.estimate)} → ${pct(est.cand.estimate)}`),
+    h("div", {class: "meth"}, METHOD[D.method] || D.method),
+    na ? h("div", {class: "next"}, h("b", {}, "Cheapest next step"), na.plain) : null);
   const right = h("div", {class: "plot"},
-    h("div", {class: "t"}, h("h2", {}, "Change in true pass rate, by estimator"), h("span", {class: "sub"}, `non-inferiority margin ${pct(D.margin, 0)}`)),
-    forest(),
+    h("div", {class: "t"}, h("h2", {}, "Change in true pass rate, by estimator"), h("span", {class: "sub"}, `tolerance ${pct(D.margin, 0)} · ${D.estimand || "population"} estimand`)),
+    h("div", {class: "chart"}, forest()),
     h("div", {class: "legend"},
       h("span", {}, h("i", {class: "sw", style: "background:#ECE9FB"}), "tolerated drop"),
       D.ground_truth ? h("span", {}, h("i", {class: "sw", style: "background:#C98A12"}), "ground truth (demo only: simulated annotator)") : null,
-      h("span", {}, "bars are 95% confidence intervals; the case is the unit, repeats are averaged")),
-    h("div", {class: "note"}, D.method_reason));
+      h("span", {}, `bars are ${LEVEL}% confidence intervals; ${D.estimand === "suite" ? "the question is these cases: repeats and labels are the noise" : "the case is the unit, repeats are averaged"}`)),
+    h("div", {class: "note"}, D.method_reason),
+    D.receipt && D.receipt.plain ? h("div", {class: "note"}, h("b", {}, "Coverage receipt: "), `${D.receipt.plain}; harmless changes blocked ${(100 * D.receipt.false_block_at_null).toFixed(1)}% and left undecided ${(100 * D.receipt.inconclusive_at_null).toFixed(1)}%. Assumes ${D.receipt.assumes}.`) : null,
+    D.protocol ? h("div", {class: "prov"},
+      h("span", {}, "rules ", h("b", {}, D.protocol.source || "defaults"), ` · read from ${D.protocol.read_from}`),
+      h("span", {}, "profile ", h("b", {}, D.profile || "–")),
+      h("span", {}, "digest ", h("b", {}, (D.protocol.digest || "").slice(7, 19))),
+      D.gvr ? h("span", {}, "record ", h("b", {}, D.gvr.id)) : null,
+      D.look > 1 ? h("span", {}, "look ", h("b", {}, D.look), ` · α ${(100 * D.alpha).toFixed(2)}%`) : null) : null);
   card.append(left, right);
-  const blocks = [...(D.blocking || [])];
+  const blocks = [...((D.outcome && D.outcome.reasons) || D.blocking || [])];
   (dec.checks || []).forEach(c => { if (c.status !== "pass") blocks.push(c.message); });
-  if (dec.needed_cases) blocks.push(`≈ ${dec.needed_cases} more cases${dec.needed_labels ? ` or ≈ ${dec.needed_labels} more sampled labels` : ""} would likely settle the question`);
+
   const wrap = h("div", {class: "card", style: "overflow:hidden"}, card);
   card.classList.remove("card");
   if (blocks.length) wrap.append(h("div", {class: "blocking"}, blocks.map(b => h("div", {}, h("span", {class: "dot", style: "background:var(--fail)"}), b))));
@@ -343,7 +372,7 @@ function forest() {
 /* ---------------- judge + contract ---------------- */
 (function judgeAndContract() {
   const J = D.judge, q = J.calibration.quality;
-  const jcard = h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Can the judge be trusted?"), h("span", {class: "sub mono"}, `fingerprint ${J.fingerprint}`)));
+  const jcard = h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Can the AI grader be trusted?"), h("span", {class: "sub mono"}, `fingerprint ${J.fingerprint}`)));
   const bd = h("div", {class: "bd"});
   const rows = [];
   const qrow = (name, x) => x ? h("tr", {}, h("td", {}, name), h("td", {class: "num"}, `${x.m1}/${x.m0}`), h("td", {class: "num"}, pct(x.q1, 0)), h("td", {class: "num"}, pct(x.q0, 0)),
@@ -354,9 +383,9 @@ function forest() {
   bd.append(h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Measured on"), h("th", {class: "num"}, "pos/neg"), h("th", {class: "num"}, "Sensitivity"), h("th", {class: "num"}, "Specificity"), h("th", {class: "num"}, "Youden J"), h("th", {class: "num"}, "κ"))), h("tbody", {}, rows.filter(Boolean))));
   const dj = J.sample_quality.delta_j;
   if (dj) bd.append(h("div", {class: "note"}, `ΔJ between versions: ${dj.delta >= 0 ? "+" : "−"}${Math.abs(dj.delta).toFixed(2)} (95% CI ${dj.lo.toFixed(2)} to ${dj.hi.toFixed(2)}). `,
-    "A judge that is more lenient on one version biases any correction that reuses one calibration set for both; per-version PPI++ does not assume otherwise."));
+    "A judge that is more lenient on one version biases any correction that reuses one calibration set for both; per-version label correction does not assume otherwise."));
   bd.append(h("div", {class: "checks", style: "margin-top:12px"}, J.checks.map(c => h("div", {class: `check ${c.status}`}, h("span", {class: "id"}, c.id), h("span", {}, c.message)))));
-  bd.append(h("div", {class: "note"}, `${J.labels.base + J.labels.cand} human labels were drawn from these two runs by Neyman-allocated Poisson sampling (inverse-probability weighted), labelled blind to version and judge verdict.`));
+  bd.append(h("div", {class: "note"}, `${J.labels.base + J.labels.cand} human labels were drawn from these two runs by Neyman-allocated Poisson sampling (inverse-probability weighted), graded blind to version and AI-grader verdict${J.labels.unsure && (J.labels.unsure.base + J.labels.unsure.cand) ? `; ${J.labels.unsure.base + J.labels.unsure.cand} marked “?” count at their worst case` : ""}. Invariance probes: ${J.probes_run || "–"}.`));
   jcard.append(bd);
 
   const C = D.contract;
@@ -401,7 +430,7 @@ function forest() {
   card.append(h("div", {class: "scroll"}, table));
   const viewer = h("div", {id: "viewer"});
   card.append(viewer);
-  const pips = arr => h("span", {class: "pips"}, arr.map(v => h("span", {class: `pip ${v.pass ? "p" : "f"} ${v.human != null ? "h" : ""}`, title: `repeat ${v.repeat}: judge ${v.pass ? "pass" : "fail"}${v.human != null ? ` · human ${v.human ? "pass" : "fail"}` : ""} — ${v.reason || ""}`})));
+  const pips = arr => h("span", {class: "pips"}, arr.map(v => h("span", {class: `pip ${v.pass ? "p" : "f"} ${v.human != null ? "h" : ""}`, title: `repeat ${v.repeat}: AI grader ${v.pass ? "pass" : "fail"}${v.human != null ? ` · human ${v.human ? "pass" : "fail"}` : ""} — ${v.reason || ""}`})));
   let selected = null;
   function draw() {
     tbody.innerHTML = "";
@@ -463,9 +492,9 @@ function forest() {
     function showDetail(b, cc, p) {
       detail.innerHTML = "";
       const attrs = sp => h("div", {class: "attrs"}, Object.entries(sp.attrs).map(([k, v]) => h("span", {class: k === "calibragate.fault" ? "fault" : ""}, `${k.replace("gen_ai.", "").replace("calibragate.", "")}=${v}`)), h("span", {}, `${num(sp.end - sp.start)} ms`));
-      const io = (title, a, bb, side) => { const pre = h("pre", {}); if (a != null && bb != null && a !== bb) pre.innerHTML = wordDiff(a, bb, side); else pre.textContent = (side === "b" ? a : bb) ?? ""; return [h("h4", {}, title), pre]; };
-      detail.append(h("div", {class: "col"}, h("h4", {}, `main · ${p.label}`), b ? [attrs(b), ...io("input", b.input, cc && cc.input, "b"), ...io("output", b.output, cc && cc.output, "b")] : h("div", {class: "empty-state"}, "Not present on main: the PR added this step.")),
-        h("div", {class: "col"}, h("h4", {}, `PR · ${p.label}`), cc ? [attrs(cc), ...io("input", b && b.input, cc.input, "c"), ...io("output", b && b.output, cc.output, "c")] : h("div", {class: "empty-state"}, "Not present in the PR: this step was removed.")));
+      const io = (title, a, bb, side) => { const pre = h("pre", {}); if (a != null && bb != null && a !== bb) pre.innerHTML = wordDiff(a, bb, side); else pre.textContent = (side === "b" ? a : bb) ?? ""; return [h("h3", {}, title), pre]; };
+      detail.append(h("div", {class: "col"}, h("h3", {}, `main · ${p.label}`), b ? [attrs(b), ...io("input", b.input, cc && cc.input, "b"), ...io("output", b.output, cc && cc.output, "b")] : h("div", {class: "empty-state"}, "Not present on main: the PR added this step.")),
+        h("div", {class: "col"}, h("h3", {}, `PR · ${p.label}`), cc ? [attrs(cc), ...io("input", b && b.input, cc.input, "c"), ...io("output", b && b.output, cc.output, "c")] : h("div", {class: "empty-state"}, "Not present in the PR: this step was removed.")));
     }
   }
 })();
@@ -491,7 +520,7 @@ function wordDiff(a, b, side) {
 app.append(h("footer", {},
   h("div", {class: "kicker", style: "margin-bottom:6px"}, "Method & reproducibility"),
   h("div", {class: "refs"},
-    h("p", {}, "The estimand is the change in the true pass rate on the same cases (paired). Verdict: PASS if the lower 95% bound is above −margin, REGRESSION if the upper bound is below 0, otherwise INCONCLUSIVE."),
+    h("p", {}, `The estimand is the change in the true pass rate, paired by case (${D.estimand === "suite" ? "on these cases" : "on cases like these"}). Verdict: PASS if the lower ${LEVEL}% bound is above −tolerance, REGRESSION if the upper bound is below 0, otherwise NOT_ENOUGH_EVIDENCE. Contract violations, an untrusted grader and edits to the grading rules override a PASS.`),
     h("p", {}, "Rogan–Gladen bias correction with the adjusted interval of Lee et al., ", h("i", {}, "How to Correctly Report LLM-as-a-Judge Evaluations"), " (arXiv:2511.21140). Paired difference and shared-calibration risk: Fiedler, ", h("i", {}, "Bias and Uncertainty in LLM-as-a-Judge Estimation"), " (arXiv:2605.06939)."),
     h("p", {}, "Prediction-powered inference: Angelopoulos et al. (2023), PPI++ (2024); active, inverse-probability-weighted labelling: Zrnic & Candès (2024)."),
     h("p", {}, `Runs ${D.base.run_id} → ${D.cand.run_id} · judge fingerprint ${D.judge.fingerprint} · ${D.tool.name} ${D.tool.version}. Spans follow the OpenTelemetry GenAI semantic conventions.`))));

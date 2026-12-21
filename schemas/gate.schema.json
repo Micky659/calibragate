@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Micky659/calibragate/blob/master/schemas/gate.schema.json",
+  "title": "CalibraGate evals/gate.toml",
+  "description": "Grading rules for CalibraGate. Read from the merge base in CI; edits in a pull request produce PROTOCOL_CHANGE.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": {"type": "string"},
+    "profile": {"enum": ["annoying", "costly", "dangerous", "regulated"], "default": "costly"},
+    "estimand": {"enum": ["suite", "population"], "default": "suite"},
+    "tolerance": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 100, "description": "points of true pass rate a PR may lose"},
+    "alpha": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 0.5, "description": "one-sided error rate"},
+    "inconclusive": {"enum": ["block", "warn", "neutral"]},
+    "zero_labels": {"enum": ["advisory", "block"]},
+    "floor": {"type": "number", "description": "minimum PR pass rate, percent (or a fraction ≤ 1)"},
+    "method": {"enum": ["auto", "ppi", "labels_only", "rg", "raw"], "default": "auto"},
+    "lambda": {"enum": ["per_arm", "joint"], "default": "per_arm"},
+    "min_labels": {"type": "integer", "minimum": 1, "default": 8},
+    "fail_on": {"type": "array", "items": {"enum": ["regression", "contract", "judge", "inconclusive"]}},
+    "cases": {"type": "string"}, "contract": {"type": "string"}, "labels": {"type": "string"},
+    "judgments": {"type": "string"}, "calibration": {"type": "string"}, "store": {"type": "string"},
+    "agent": {"type": "string", "pattern": "^[\\w.]+:[\\w.]+$"},
+    "repeats": {"type": "integer", "minimum": 1},
+    "receipt_sims": {"type": "integer", "minimum": 0},
+    "probes": {"oneOf": [{"type": "boolean"}, {"type": "object"}]},
+    "judge_health": {"type": "object", "properties": {"min_kappa": {"type": "number"}, "min_youden": {"type": "number"}}, "additionalProperties": false},
+    "secondary": {"type": "array"},
+    "budget": {"type": "object"},
+    "pricing": {"type": "object", "additionalProperties": {"type": "object", "properties": {"input": {"type": "number"}, "output": {"type": "number"}}}},
+    "grader": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["llm", "python"]},
+        "provider": {"enum": ["anthropic", "openai"]},
+        "model": {"type": "string"}, "base_url": {"type": "string"}, "api_key_env": {"type": "string"},
+        "temperature": {"type": ["number", "null"]}, "effort": {"type": "string"},
+        "samples": {"type": "integer", "minimum": 1}, "rubric": {"type": "string"},
+        "function": {"type": "string", "pattern": "^[\\w.]+:[\\w.]+$"},
+        "max_flip_rate": {"type": "number"}, "probe_sample": {"type": "integer"},
+        "probes": {"type": "object", "properties": {"sample": {"type": "integer"}, "max_flip_rate": {"type": "number"}}, "additionalProperties": false}
+      }
+    }
+  }
+}

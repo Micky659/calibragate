@@ -1,6 +1,6 @@
 """CalibraGate: statistically honest CI gates for AI agents."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .sdk import (  # noqa: E402
     CassetteMiss,
@@ -11,6 +11,7 @@ from .sdk import (  # noqa: E402
     ToolHTTPError,
     ToolTimeout,
     agent,
+    arun_case,
     llm,
     run_case,
     simulate_latency,
@@ -21,5 +22,5 @@ from .sdk import (  # noqa: E402
 
 __all__ = [
     "CassetteMiss", "Fault", "LLMResult", "Session", "StaleCassette", "ToolHTTPError", "ToolTimeout",
-    "agent", "llm", "run_case", "simulate_latency", "step", "tool", "usage", "__version__",
+    "agent", "arun_case", "llm", "run_case", "simulate_latency", "step", "tool", "usage", "__version__",
 ]

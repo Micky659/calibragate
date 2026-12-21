@@ -29,7 +29,7 @@ from .stats import inclusion_probabilities
 @dataclass
 class Label:
     key: str
-    human: int
+    human: int | None  # 1 pass, 0 fail, None "?" (unsure: counted at its worst case for the change)
     case_id: str = ""
     repeat: int = 0
     run_id: str = ""
@@ -49,7 +49,7 @@ def load_labels(path: str | Path | None) -> list[Label]:
         return []
     latest: dict[tuple[str, str, str, int], Label] = {}
     for d in iter_jsonl(path):
-        if d.get("human") in (0, 1):
+        if d.get("human") in (0, 1) or (d.get("human") is None and d.get("unsure")):
             lab = Label(**{k: v for k, v in d.items() if k in Label.__dataclass_fields__})
             ident = (lab.key, lab.run_id, lab.case_id, lab.repeat) if lab.run_id else (lab.key, "", "", 0)
             latest.pop(ident, None)
@@ -62,7 +62,10 @@ def append_labels(path: str | Path, labels: list[Label]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as f:
         for lab in labels:
-            f.write(json.dumps(asdict(lab), ensure_ascii=False) + "\n")
+            row = asdict(lab)
+            if lab.human is None:
+                row["unsure"] = True
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def sample_items(base: RunSet, cand: RunSet, verdicts: dict[str, Any], budget: int, quality: Any = None,
@@ -99,8 +102,12 @@ def sample_items(base: RunSet, cand: RunSet, verdicts: dict[str, Any], budget: i
 
 def label_interactively(queue: list[dict[str, Any]], out_path: str | Path, show_judge: bool = False,
                         verdicts: dict[str, Any] | None = None, by: str = "") -> int:
-    """Blind labelling in the terminal: the version and (by default) the judge's verdict are hidden."""
+    """Blind labelling in the terminal: the version and (by default) the grader's verdict are hidden.
+
+    There is no default answer and no skip: a drawn item left out would bias the estimate. Press `?` when
+    unsure; the item is then counted at its worst case for the change (pass before, fail after)."""
     from rich.console import Console
+    from rich.markup import escape
     from rich.panel import Panel
     from rich.prompt import Prompt
 
@@ -108,28 +115,32 @@ def label_interactively(queue: list[dict[str, Any]], out_path: str | Path, show_
     done = 0
     for i, item in enumerate(queue, 1):
         t: Trace = item["trace"]
-        console.rule(f"[bold]item {i} of {len(queue)}[/]  ·  case {t.case_id}")
-        console.print(Panel(str(t.input), title="task", border_style="cyan"))
+        console.rule(f"[bold]item {i} of {len(queue)}[/]  ·  case {escape(t.case_id)}")
+        console.print(Panel(escape(str(t.input)), title="task", border_style="cyan"))
         if t.expected is not None:
-            console.print(Panel(str(t.expected), title="reference", border_style="blue"))
-        console.print(Panel(t.output_text or f"(no output) {t.error or ''}", title="agent response",
+            console.print(Panel(escape(str(t.expected)), title="reference", border_style="blue"))
+        console.print(Panel(escape(t.output_text or f"(no output) {t.error or ''}"), title="agent response",
                             border_style="white"))
         if show_judge and verdicts:
             v = verdicts[t.trace_id]
-            console.print(f"[dim]judge: {'pass' if v.passed else 'fail'} — {v.reason}[/]")
-        choice = Prompt.ask("[b]p[/]ass / [b]f[/]ail / [b]s[/]kip / [b]q[/]uit", choices=["p", "f", "s", "q"],
-                            default="s")
+            console.print(f"[dim]grader: {'pass' if v.passed else 'fail'} — {escape(v.reason)}[/]")
+        choice = Prompt.ask("[b]p[/]ass / [b]f[/]ail / [b]?[/] unsure / [b]q[/]uit (resume later)",
+                            choices=["p", "f", "?", "q"])
         if choice == "q":
             break
-        if choice == "s":
-            console.print("[yellow]skipped: drawn items left unlabelled bias the estimate unless skips are random[/]")
-            continue
         note = Prompt.ask("note (optional)", default="")
-        append_labels(out_path, [Label(key=t.item_key, human=1 if choice == "p" else 0, case_id=t.case_id,
+        human = None if choice == "?" else 1 if choice == "p" else 0
+        append_labels(out_path, [Label(key=t.item_key, human=human, case_id=t.case_id,
                                        repeat=t.repeat, run_id=item["run_id"], pi=item["pi"], input=t.input,
                                        output=t.output_text, expected=t.expected, note=note, by=by, ts=time.time())])
         done += 1
     return done
+
+
+def pending(queue: list[dict[str, Any]], labels: list[Label]) -> list[dict[str, Any]]:
+    """Queue items not labelled yet, so `label` can be resumed after quitting."""
+    have = {(lab.key, lab.run_id, lab.case_id, lab.repeat) for lab in labels if lab.run_id}
+    return [q for q in queue if (q["trace"].item_key, q["run_id"], q["trace"].case_id, q["trace"].repeat) not in have]
 
 
 CSV_HUMAN = "human (1=pass,0=fail)"
@@ -171,10 +182,10 @@ def import_csv(path: str | Path, out_path: str | Path, by: str = "") -> int:
     with open(path, newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             value = (row.get(CSV_HUMAN) or row.get("human") or "").strip().lower()
-            if value not in ("1", "0", "pass", "fail", "p", "f"):
+            if value not in ("1", "0", "pass", "fail", "p", "f", "?"):
                 continue
-
-            labels.append(Label(key=_plain(row, "key", "k:"), human=1 if value in ("1", "pass", "p") else 0,
+            human = None if value == "?" else 1 if value in ("1", "pass", "p") else 0
+            labels.append(Label(key=_plain(row, "key", "k:"), human=human,
                                 case_id=row.get("case_id", ""), repeat=int(row.get("repeat") or 0),
                                 run_id=_plain(row, "run_id", "r:"), pi=float(row["pi"]) if row.get("pi") else None,
                                 input=_loads(row, "input_json", row.get("input")),

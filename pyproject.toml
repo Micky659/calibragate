@@ -34,6 +34,7 @@ dependencies = [
   "pyyaml>=6",
   "rich>=13",
   "httpx>=0.25",
+  "tomli>=2; python_version < '3.11'",
 ]
 
 [project.urls]
@@ -45,7 +46,7 @@ Issues = "https://github.com/Micky659/calibragate/issues"
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=2.20"]
-dev = ["pytest>=8", "ruff>=0.5", "build>=1.2", "twine>=6"]
+dev = ["pytest>=8", "ruff>=0.5", "build>=1.2", "twine>=6", "jsonschema>=4.20"]
 
 [project.scripts]
 calibragate = "calibragate.cli:main"

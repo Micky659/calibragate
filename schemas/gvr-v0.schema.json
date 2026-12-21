@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Micky659/calibragate/blob/master/schemas/gvr-v0.schema.json",
+  "title": "Gate Verdict Record v0",
+  "description": "One merge-gate verdict: what was decided, under which rules (read from where), with which estimator, how often that design errs, and a digest chaining it to the previous record.",
+  "type": "object",
+  "required": ["gvr_version", "id", "kind", "created", "subject", "protocol", "estimand", "decision_rule", "estimate", "verdict", "evidence", "reproducibility", "integrity"],
+  "properties": {
+    "gvr_version": {"const": "0"},
+    "$schema": {"type": "string"},
+    "id": {"type": "string", "pattern": "^gvr_[0-9a-f]{20}$"},
+    "kind": {"enum": ["pull_request", "model_migration", "demo", "local"]},
+    "created": {"type": "string", "format": "date-time"},
+    "subject": {
+      "type": "object",
+      "properties": {
+        "repository": {"type": ["string", "null"]}, "pull_request": {"type": ["string", "null"]},
+        "head_ref": {"type": ["string", "null"]}, "base_ref": {"type": ["string", "null"]},
+        "head_sha": {"type": ["string", "null"]}, "base_label": {"type": "string"}, "cand_label": {"type": "string"},
+        "base_run": {"type": "string"}, "cand_run": {"type": "string"}
+      }
+    },
+    "protocol": {
+      "type": "object",
+      "required": ["digest", "read_from", "changed_in_this_change"],
+      "properties": {
+        "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "source": {"type": "string"},
+        "read_from": {"type": "string", "description": "'working tree' or 'merge-base <sha>'"},
+        "changed_in_this_change": {"type": "boolean"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "profile": {"type": ["string", "null"]}
+      }
+    },
+    "estimand": {
+      "type": "object",
+      "required": ["name", "quantity"],
+      "properties": {
+        "name": {"enum": ["suite", "population"]}, "quantity": {"type": "string"}, "scope": {"type": "string"},
+        "cases": {"type": "integer", "minimum": 2}, "repeats": {"type": "integer", "minimum": 1}
+      }
+    },
+    "decision_rule": {
+      "type": "object",
+      "required": ["rule", "tolerance", "alpha_one_sided"],
+      "properties": {
+        "rule": {"type": "string"}, "tolerance": {"type": "number", "minimum": 0, "maximum": 1},
+        "alpha_one_sided": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5},
+        "alpha_nominal": {"type": "number"}, "look": {"type": "integer", "minimum": 1},
+        "ci_level": {"type": "number"}, "floor": {"type": ["number", "null"]}
+      }
+    },
+    "estimate": {
+      "type": "object",
+      "required": ["estimator", "estimator_selection_reason", "point", "ci"],
+      "properties": {
+        "estimator": {"enum": ["ppi", "labels_only", "rg", "raw"]},
+        "estimator_selection_reason": {"type": "string"},
+        "point": {"type": ["number", "null"]},
+        "ci": {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 2, "maxItems": 2},
+        "base": {"type": ["number", "null"]}, "cand": {"type": ["number", "null"]},
+        "coverage_receipt": {"type": ["object", "null"]}
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["outcome", "certifying", "blocking", "reasons", "plain_language"],
+      "properties": {
+        "outcome": {"enum": ["PASS", "REGRESSION", "NOT_ENOUGH_EVIDENCE", "JUDGE_UNTRUSTED", "CONTRACT_VIOLATION", "PROTOCOL_CHANGE", "ADVISORY"]},
+        "certifying": {"type": "boolean"}, "blocking": {"type": "boolean"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "next_action": {"type": ["object", "null"]},
+        "plain_language": {"type": "string"},
+        "exit_code": {"type": "integer"}
+      }
+    },
+    "evidence": {"type": "object"},
+    "reproducibility": {"type": "object"},
+    "integrity": {
+      "type": "object",
+      "required": ["canonicalization", "digest", "previous_record_digest"],
+      "properties": {
+        "canonicalization": {"const": "RFC 8785 (JCS)"}, "algorithm": {"const": "sha256"},
+        "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "previous_record_digest": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

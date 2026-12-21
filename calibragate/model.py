@@ -8,6 +8,7 @@ plain OTel data that any OTel tool can read, and any OTel GenAI trace can become
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from collections import Counter
@@ -40,15 +41,38 @@ CASE_ID = "calibragate.case.id"
 REPEAT = "calibragate.case.repeat"
 REQUEST_HASH = "calibragate.request.hash"
 ARGS_HASH = "calibragate.args.hash"
+CODE_HASH = "calibragate.code.hash"  # code + module constants a model step depends on (see sdk.code_fingerprint)
 REPLAY = "calibragate.replay"  # how a span was produced in replay: recorded | nearest | live | patched | fault
 FAULT = "calibragate.fault"
 
 AGENTIC_OPS = ("invoke_agent", "invoke_workflow", "plan")
 
 
-def json_default(value: Any) -> str:
-    """Fallback for objects JSON cannot encode. Reprs with a memory address (clients, sessions) would make every
-    hash differ between runs, so those become their type name."""
+def json_default(value: Any) -> Any:
+    """Fallback for objects JSON cannot encode. SDK objects (pydantic models, dataclasses, objects with
+    to_dict()) become their data, so two different responses never hash alike. Reprs with a memory address
+    (clients, sessions) would make every hash differ between runs, so those become their type name."""
+    dump = getattr(value, "model_dump", None)
+    if callable(dump) and not isinstance(value, type):
+        try:
+            return dump(mode="json")
+        except Exception:  # noqa: BLE001 - fall through to the next form
+            pass
+    for attr in ("to_dict", "dict"):
+        fn = getattr(value, attr, None)
+        if callable(fn) and not isinstance(value, type):
+            try:
+                out = fn()
+                if isinstance(out, dict):
+                    return out
+            except Exception:  # noqa: BLE001
+                pass
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.asdict(value)
+    if isinstance(value, (set, frozenset)):
+        return sorted(value, key=repr)
+    if isinstance(value, bytes):
+        return {"__bytes__": hashlib.sha256(value).hexdigest()}
     text = str(value)
     if " at 0x" in text or " object at " in text:
         return f"<{type(value).__qualname__}>"
@@ -370,7 +394,7 @@ class RunSet:
         if path.suffix == ".json":
             from .otel import import_otlp  # OTLP JSON export
 
-            return import_otlp(json.loads(path.read_text(encoding="utf-8")), label or path.stem)
+            return import_otlp(_json(path.read_text(encoding="utf-8"), path), label or path.stem)
         header: dict[str, Any] = {}
         traces: list[Trace] = []
         loose_spans: list[dict[str, Any]] = []
@@ -379,7 +403,7 @@ class RunSet:
                 line = line.strip()
                 if not line:
                     continue
-                d = json.loads(line)
+                d = _json(line, path, n + 1)
                 if n == 0 and d.get("format", "").startswith("calibragate.cassette"):
                     header = d
                 elif "spans" in d and "case_id" in d:
@@ -404,9 +428,14 @@ def load_cases(path: str | Path) -> list[dict[str, Any]]:
     if path.suffix in (".yaml", ".yml"):
         import yaml
 
-        items = yaml.safe_load(text) or []
+        try:
+            items = yaml.safe_load(text) or []
+        except yaml.YAMLError as exc:
+            raise ValueError(f"{path}: not valid YAML ({exc})") from exc
+        if isinstance(items, dict):  # {cases: [...]} form, as written by `calibragate init` / `add`
+            items = items.get("cases") or []
     else:
-        items = [json.loads(line) for line in text.splitlines() if line.strip()]
+        items = [_json(line, path, k + 1) for k, line in enumerate(text.splitlines()) if line.strip()]
     cases = []
     for i, item in enumerate(items):
         if not isinstance(item, dict) or "input" not in item:
@@ -415,8 +444,17 @@ def load_cases(path: str | Path) -> list[dict[str, Any]]:
     return cases
 
 
+def _json(text: str, path: str | Path, line: int | None = None) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        where = f"{path}:{line}" if line else str(path)
+        raise ValueError(f"{where}: not valid JSON ({exc.msg} at column {exc.colno})") from exc
+
+
 def iter_jsonl(path: str | Path) -> Iterable[dict[str, Any]]:
     path = Path(path)
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [_json(line, path, k + 1) for k, line in enumerate(path.read_text(encoding="utf-8").splitlines())
+            if line.strip()]

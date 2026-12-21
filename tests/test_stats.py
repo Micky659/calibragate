@@ -33,7 +33,8 @@ def test_lang_reiczigel_matches_lee_et_al_equations():
     e = S.lang_reiczigel(p, n, q0, m0, q1, m1)
     assert e.lo == pytest.approx(max(0, th + dth - z * se))
     assert e.hi == pytest.approx(min(1, th + dth + z * se))
-    assert e.estimate == pytest.approx(S.rogan_gladen(p, q0, q1))
+    # the point estimate uses the same smoothed sensitivity/specificity as the paired Δ (consistency fix)
+    assert e.estimate == pytest.approx((p + q0t - 1) / jt)
 
 
 def test_lang_reiczigel_coverage():

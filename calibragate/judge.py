@@ -56,6 +56,10 @@ class Verdict:
         return {"pass": self.passed, "score": self.score, "reason": self.reason}
 
 
+class JudgeConfigError(ValueError):
+    """A bad grader setting (exit 78)."""
+
+
 class JudgeError(RuntimeError):
     pass
 
@@ -77,15 +81,42 @@ class JudgeConfig:
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any] | None) -> JudgeConfig:
+    def from_dict(cls, d: dict[str, Any] | None, where: str = "config") -> JudgeConfig:
+        """Build from the [grader] table (or legacy `judge:`), rejecting unknown or mistyped settings."""
+        import difflib
+
         d = dict(d or {})
-        known = {k: d.pop(k) for k in list(d) if k in cls.__dataclass_fields__ and k != "extra"}
         probes = d.pop("probes", None) or {}
+        if not isinstance(probes, dict):
+            raise JudgeConfigError(f"{where}: grader 'probes' should be a table like {{sample = 12}}")
+        fields = {k for k in cls.__dataclass_fields__ if k != "extra"}
+        for key in d:
+            if key not in fields:
+                near = difflib.get_close_matches(key, sorted(fields), n=1)
+                raise JudgeConfigError(f"{where}: unknown grader setting '{key}'"
+                                       + (f" (did you mean '{near[0]}'?)" if near else ""))
+        for key in set(probes) - {"sample", "max_flip_rate"}:
+            raise JudgeConfigError(f"{where}: unknown grader probes setting '{key}' (use sample, max_flip_rate)")
+        known = dict(d)
         if "max_flip_rate" in probes:
             known["max_flip_rate"] = probes["max_flip_rate"]
         if "sample" in probes:
             known["probe_sample"] = probes["sample"]
-        return cls(**known, extra=d)
+        types = {"type": str, "provider": str, "model": str, "base_url": str, "api_key_env": str, "effort": str,
+                 "rubric": str, "function": str, "samples": int, "probe_sample": int,
+                 "temperature": (int, float, type(None)), "max_flip_rate": (int, float)}
+        for key, value in known.items():
+            want = types.get(key)
+            if want and (not isinstance(value, want) or (isinstance(value, bool) and want is not str)):
+                raise JudgeConfigError(f"{where}: grader '{key}' has the wrong type ({value!r})")
+        if known.get("type", "llm") not in ("llm", "python"):
+            raise JudgeConfigError(f"{where}: grader type must be 'llm' or 'python', got {known['type']!r}")
+        if known.get("provider", "anthropic") not in ("anthropic", "openai"):
+            raise JudgeConfigError(f"{where}: grader provider must be 'anthropic' or 'openai' (any OpenAI-compatible "
+                                   f"endpoint), got {known['provider']!r}")
+        if known.get("type") == "python" and ":" not in str(known.get("function", "")):
+            raise JudgeConfigError(f"{where}: a python grader needs function = \"module:function\"")
+        return cls(**known)
 
     def fingerprint(self) -> str:
         parts: dict[str, Any] = {"type": self.type, "prompt": PROMPT_VERSION}
@@ -178,7 +209,13 @@ class Judge:
     def _judge(self, input: Any, output: str, expected: Any) -> Verdict:
         self.calls += 1
         if self._fn is not None:
-            res = self._fn(input=input, output=output, expected=expected)
+            try:
+                res = self._fn(input=input, output=output, expected=expected)
+            except TypeError as exc:
+                if "argument" not in str(exc):
+                    raise
+                raise JudgeError(f"grader {self.config.function} must accept keyword arguments input, output and "
+                                 f"expected ({exc})") from exc
             if isinstance(res, Verdict):
                 return res
             if isinstance(res, bool):
