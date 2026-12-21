@@ -1,0 +1,30 @@
+# Nightly A/A and control arm: the gate should PASS the base branch against itself, and the recorded baseline
+# should still match what the base agent does live. A failing A/A means the gate (or the grader) is miscalibrated;
+# a failing control arm (exit 7) means the environment moved under the baseline: refresh it.
+name: calibragate-nightly-aa
+on:
+  schedule: [{cron: "41 3 * * *"}]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  id-token: write        # Sigstore keyless signing of the ledger records
+jobs:
+  aa:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install "calibragate[sign]" && pip install -r requirements.txt
+      - name: A/A (base against a fresh base)
+        run: |
+          cg record "$AGENT" --out aa.jsonl
+          cg check evals/baseline.jsonl aa.jsonl --kind nightly_aa --ledger ledger --sign --json aa-result.json
+        env: {AGENT: "${{ vars.AGENT_ENTRY }}"}
+      - name: Control arm (exit 7 = refresh the baseline)
+        run: cg control evals/baseline.jsonl --agent "${{ vars.AGENT_ENTRY }}" --force --ledger ledger --refresh baseline.fresh.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: nightly-aa, path: "aa-result.json\nledger\nbaseline.fresh.jsonl"}

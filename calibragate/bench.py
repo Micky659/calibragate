@@ -138,7 +138,7 @@ def run_bench(reps: int = 400, seed: int = 1, log: Callable[[str], None] | None 
         rows.append((track, tname, cells))
         if log:
             log(f"track {track} ({tname}) done")
-    power = {}
+    power: dict[tuple[int, float, str], float] = {}
     for n, labs in POWER_SIZES:
         for d in (0.0, -DELTA, -2 * DELTA):
             for meth in ("ppi", "rg"):
@@ -171,9 +171,9 @@ def run_bench(reps: int = 400, seed: int = 1, log: Callable[[str], None] | None 
             "| cases | labels | harmless merged (PPI / RG) | at the line −5 pts (PPI / RG) | harmful −10 pts (PPI / RG) |",
             "|---:|---:|---:|---:|---:|"]
     for n, labs in POWER_SIZES:
-        cells = [f"{100 * power[(n, d, 'ppi')]:.0f}% / {100 * power[(n, d, 'rg')]:.0f}%"
-                 for d in (0.0, -DELTA, -2 * DELTA)]
-        out.append(f"| {n} | {labs} per version / {2 * labs} shared | " + " | ".join(cells) + " |")
+        pcells = [f"{100 * power[(n, d, 'ppi')]:.0f}% / {100 * power[(n, d, 'rg')]:.0f}%"
+                  for d in (0.0, -DELTA, -2 * DELTA)]
+        out.append(f"| {n} | {labs} per version / {2 * labs} shared | " + " | ".join(pcells) + " |")
     out.append("")
     out += ["## What this shows and what it doesn't", "",
             "* The incumbent-style gates use the raw AI grader. With sensitivity 0.92 and specificity 0.85 the "

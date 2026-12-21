@@ -78,8 +78,10 @@ def _clean(value: Any) -> Any:
 
 
 def digest(record: dict[str, Any]) -> str:
-    body = {k: v for k, v in record.items() if k != "integrity"}
-    body["integrity"] = {k: v for k, v in (record.get("integrity") or {}).items() if k != "digest"}
+    """sha256 over the JCS form of the record without its own digest and signatures (a signature covers the record,
+    so it cannot be inside what it covers) and without reader-side keys (`_path`)."""
+    body = {k: v for k, v in record.items() if k not in ("integrity", "_path")}
+    body["integrity"] = {k: v for k, v in (record.get("integrity") or {}).items() if k not in ("digest", "signatures")}
     return "sha256:" + hashlib.sha256(canonicalize(_clean(body)).encode("utf-8")).hexdigest()
 
 
@@ -101,21 +103,38 @@ def subject_from_env(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_record(result: dict[str, Any], kind: str = "pull_request", previous: str | None = None,
-                 command: list[str] | None = None) -> dict[str, Any]:
+                 command: list[str] | None = None, system: str | None = None,
+                 labels_batch: str | None = None) -> dict[str, Any]:
+    """A GVR v0 record for one verdict (see schemas/gvr-v0.schema.json for every field)."""
+    from . import assurance
+    from .ledger import new_ulid, ulid_time
+
     out, est, proto = result["outcome"], result["estimate"], result["protocol"]
     judge = result["judge"]
     q = (judge.get("calibration") or {}).get("quality") or {}
     alpha = result["alpha"]
+    subject = subject_from_env(result)
+    rid = new_ulid(int(1000 * result["created"]) if result.get("created") else None)
+    changed = bool(proto.get("changed_in_this_change"))
+    stat = (result.get("decision") or {}).get("verdict")
+    under_base = {"PASS": "PASS", "REGRESSION": "REGRESSION", "INCONCLUSIVE": "NOT_ENOUGH_EVIDENCE"}.get(str(stat))
+    blame = result.get("blame") or {}
+    top = (blame.get("sites") or [None])[0] if isinstance(blame, dict) else None
     record: dict[str, Any] = {
         "gvr_version": GVR_VERSION,
         "$schema": SCHEMA_URL,
-        "id": "",
+        "id": rid,
         "kind": kind,
-        "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(result.get("created") or time.time())),
-        "subject": subject_from_env(result),
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ulid_time(rid))),
+        "system": system or subject.get("repository") or "local",
+        "producer": {"name": "calibragate", "version": result["tool"]["version"],
+                     "uri": "https://github.com/Micky659/calibragate"},
+        "assurance_level": "",
+        "subject": subject,
         "protocol": {"digest": proto["digest"], "source": proto["source"], "read_from": proto["read_from"],
-                     "changed_in_this_change": proto["changed_in_this_change"], "reasons": proto["reasons"],
-                     "profile": result.get("profile")},
+                     "changed_in_this_change": changed, "reasons": proto["reasons"],
+                     "profile": result.get("profile"),
+                     "codeowners": (result.get("context") or {}).get("codeowners")},
         "estimand": {"name": result["estimand"],
                      "quantity": "change in true pass rate, PR minus baseline, paired by case",
                      "scope": "these test cases" if result["estimand"] == "suite" else "the population of cases",
@@ -124,24 +143,44 @@ def build_record(result: dict[str, Any], kind: str = "pull_request", previous: s
                                   "otherwise NOT_ENOUGH_EVIDENCE",
                           "tolerance": result["margin"], "alpha_one_sided": alpha,
                           "alpha_nominal": result.get("alpha_nominal", alpha), "look": result.get("look", 1),
-                          "ci_level": 1 - 2 * alpha, "floor": result.get("floor")},
+                          "ci_level": 1 - 2 * alpha, "floor": result.get("floor"),
+                          "sequential": result.get("sequential")},
         "estimate": {"estimator": result["method"], "estimator_selection_reason": result["method_reason"],
                      "point": est["delta"]["estimate"], "ci": [est["delta"]["lo"], est["delta"]["hi"]],
                      "base": est["base"]["estimate"], "cand": est["cand"]["estimate"],
+                     "arms": {arm: {"estimate": est[arm]["estimate"], "ci": [est[arm]["lo"], est[arm]["hi"]],
+                                    "repeats": result[arm]["repeats"], "run_id": result[arm]["run_id"]}
+                              for arm in ("base", "cand")},
                      "coverage_receipt": result.get("receipt")},
+        "secondary_endpoints": result.get("secondary_endpoints"),
         "verdict": {"outcome": out["outcome"], "certifying": out["certifying"], "blocking": out["blocking"],
+                    "verdict_under_base_protocol": under_base if changed else None,
                     "reasons": out["reasons"], "next_action": out["next_action"],
                     "plain_language": out["plain_language"], "exit_code": result["exit_code"]},
         "evidence": {
+            "key": result.get("evidence_key"),
             "completeness": {"cases_paired": result["cases_paired"],
                              "cases_only_base": len(result.get("cases_only_base") or []),
                              "cases_only_cand": len(result.get("cases_only_cand") or []),
-                             "labels": judge["labels"], "calibrated": result.get("calibrated", False)},
-            "grader": {"fingerprint": judge["fingerprint"], "type": judge["type"], "model": judge["model"],
-                       "calibration": (judge.get("calibration") or {}).get("status"), "kappa": q.get("kappa"),
-                       "sensitivity": q.get("q1"), "specificity": q.get("q0"), "probes": judge.get("probes_run")},
+                             "calibrated": result.get("calibrated", False),
+                             **(result.get("replay_integrity") or {"nearest_substitutions": 0, "stale_spans": 0})},
+            "traces": {"base_run": result["base"]["run_id"], "cand_run": result["cand"]["run_id"],
+                       "base_traces": result["base"].get("traces"), "cand_traces": result["cand"].get("traces"),
+                       "store": result.get("store")},
+            "judge": {"fingerprint": judge["fingerprint"], "type": judge["type"], "model": judge["model"],
+                      "calibration": (judge.get("calibration") or {}).get("status"), "kappa": q.get("kappa"),
+                      "sensitivity": q.get("q1"), "specificity": q.get("q0"), "probes": judge.get("probes_run"),
+                      "transfer_audited": (result.get("judge_swap") or {}).get("transfers")},
+            "labels": {**{k: v for k, v in (judge.get("labels") or {}).items() if k != "interval_effect"},
+                       "batch_digest": labels_batch},
             "contract": {"present": (result.get("contract") or {}).get("present", False),
                          "new_error_cases": (result.get("contract") or {}).get("new_error_cases", 0)},
+            "attribution": {"site": top.get("site") if isinstance(top, dict) else None,
+                            "share": top.get("share") if isinstance(top, dict) else None} if top else None,
+            "controls": result.get("control_arm"),
+            "agent_queries": result.get("agent_queries"),
+            "adequacy": {"next_action": (out.get("next_action") or {}).get("type"),
+                         "needed_cases": (result.get("decision") or {}).get("needed_cases")},
             "case_status": result.get("case_status"),
         },
         "reproducibility": {"tool": f"calibragate {result['tool']['version']}",
@@ -149,12 +188,13 @@ def build_record(result: dict[str, Any], kind: str = "pull_request", previous: s
                             "base_run_id": result["base"]["run_id"], "cand_run_id": result["cand"]["run_id"],
                             "grader_fingerprint": judge["fingerprint"], "protocol_digest": proto["digest"],
                             "command": command},
+        "oversight": result.get("oversight") or {},
+        "compliance_refs": assurance.compliance_refs(),
         "integrity": {"canonicalization": "RFC 8785 (JCS)", "algorithm": "sha256",
-                      "previous_record_digest": previous, "digest": ""},
+                      "previous_record_digest": previous, "digest": "", "signatures": []},
     }
     record = _clean(record)
-    d = digest(record)
-    record["id"] = "gvr_" + d.split(":", 1)[1][:20]
+    record["assurance_level"] = assurance.level(record)
     record["integrity"]["digest"] = digest(record)
     return record
 
@@ -166,66 +206,57 @@ def verify(record: dict[str, Any]) -> bool:
 # ------------------------------------------------------------------------------------------------------------
 # ledger: one file per record, chained by digest
 # ------------------------------------------------------------------------------------------------------------
-def ledger_records(directory: str | Path) -> list[dict[str, Any]]:
-    """Records in chain order: each one's previous_record_digest names the one before it. Records that do not
-    link (a fork, or a broken chain) follow in creation order, so verify_ledger reports them."""
-    d = Path(directory)
-    if not d.exists():
+def ledger_records(directory: str | Path, system: str | None = None) -> list[dict[str, Any]]:
+    """Verdict records and events, in chain order per system (see calibragate.ledger)."""
+    from . import ledger
+
+    return [{k: v for k, v in r.items() if k != "_path"} for r in ledger.records(directory, system)]
+
+
+def ledger_head(directory: str | Path, system: str | None = None) -> str | None:
+    """The newest record's digest in `system`'s chain (default: the only system, or "local")."""
+    from . import ledger
+
+    if system is None:
+        systems = {ledger.system_of(r) for r in ledger.records(directory)}
+        system = systems.pop() if len(systems) == 1 else "local"
+    return ledger.head(directory, system)
+
+
+def prior_evidence_keys(directory: str | Path, subject: dict[str, Any]) -> list[str]:
+    """Evidence keys of earlier verdicts on the same change, in chain order (records without a key count as distinct
+    evidence each, the conservative choice)."""
+    key = subject.get("pull_request") or subject.get("head_ref")
+    if not key:
         return []
-    recs = []
-    for p in sorted(d.glob("*.json")):
-        try:
-            recs.append(json.loads(p.read_text(encoding="utf-8")))
-        except ValueError:
-            continue
-    recs.sort(key=lambda r: (r.get("created", ""), r.get("id", "")))
-    by_prev: dict[Any, list[dict[str, Any]]] = {}
-    for r in recs:
-        by_prev.setdefault((r.get("integrity") or {}).get("previous_record_digest"), []).append(r)
-    ordered, seen, prev = [], set(), None
-    while by_prev.get(prev):
-        nxt = by_prev[prev].pop(0)
-        if id(nxt) in seen:
-            break
-        ordered.append(nxt)
-        seen.add(id(nxt))
-        prev = (nxt.get("integrity") or {}).get("digest")
-    return ordered + [r for r in recs if id(r) not in seen]
-
-
-def ledger_head(directory: str | Path) -> str | None:
-    recs = ledger_records(directory)
-    return recs[-1]["integrity"]["digest"] if recs else None
+    out = []
+    for r in ledger_records(directory):
+        s = r.get("subject") or {}
+        if r.get("gvr_version") and (s.get("pull_request") == key or s.get("head_ref") == key):
+            out.append((r.get("evidence") or {}).get("key") or r.get("id", ""))
+    return out
 
 
 def prior_looks(directory: str | Path, subject: dict[str, Any]) -> int:
     """Earlier verdicts for the same change (same PR, or same head branch when there is no PR number)."""
-    key = subject.get("pull_request") or subject.get("head_ref")
-    if not key:
-        return 0
-    return sum(1 for r in ledger_records(directory)
-               if (r.get("subject") or {}).get("pull_request") == key or (r.get("subject") or {}).get("head_ref") == key)
+    return len(prior_evidence_keys(directory, subject))
 
 
-def append(directory: str | Path, record: dict[str, Any]) -> Path:
-    d = Path(directory)
-    d.mkdir(parents=True, exist_ok=True)
-    stamp = record["created"].replace(":", "").replace("-", "")
-    path = d / f"{stamp}-{record['id']}.json"
-    path.write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
+def append(directory: str | Path, record: dict[str, Any], sign: str | None = None) -> Path:
+    """Write the record as `ledger/<ULID>.json` (never overwrites); optionally sign it (Sigstore, keyless)."""
+    from . import ledger
+
+    path = ledger.write(directory, record)
+    if sign:
+        ledger.sign_file(path, sign)
     return path
 
 
 def verify_ledger(directory: str | Path) -> list[str]:
-    """Problems found: a record whose digest does not match, or a broken chain."""
-    problems, prev = [], None
-    for r in ledger_records(directory):
-        if not verify(r):
-            problems.append(f"{r.get('id')}: digest does not match its contents (edited?)")
-        if r["integrity"].get("previous_record_digest") != prev:
-            problems.append(f"{r.get('id')}: previous_record_digest does not match the record before it")
-        prev = r["integrity"]["digest"]
-    return problems
+    """Problems found: an edited record, a broken chain, labels recorded after the verdict that used them."""
+    from . import ledger
+
+    return ledger.verify(directory)
 
 
 # ------------------------------------------------------------------------------------------------------------
@@ -281,7 +312,8 @@ def to_otel_events(result: dict[str, Any]) -> dict[str, Any]:
     def rec(name: str, score: float, label: str, explanation: str) -> dict[str, Any]:
         attrs = {"gen_ai.evaluation.name": name, "gen_ai.evaluation.score.value": score,
                  "gen_ai.evaluation.score.label": label, "gen_ai.evaluation.explanation": explanation}
-        return {"timeUnixNano": str(int(result["created"] * 1e9)), "eventName": "gen_ai.evaluation.result",
+        return {"timeUnixNano": str(int(result.get("created", time.time()) * 1e9)),
+                "eventName": "gen_ai.evaluation.result",
                 "attributes": [{"key": k, "value": {"doubleValue": v} if isinstance(v, float) else {"stringValue": str(v)}}
                                for k, v in attrs.items()]}
     out = result["outcome"]
@@ -293,3 +325,72 @@ def to_otel_events(result: dict[str, Any]) -> dict[str, Any]:
                                                            "value": {"stringValue": "calibragate"}}]},
                               "scopeLogs": [{"scope": {"name": "calibragate", "version": result["tool"]["version"]},
                                              "logRecords": logs}]}]}
+
+
+# ------------------------------------------------------------------------------------------------------------
+# in-toto attestation and an OTel span for the gate
+# ------------------------------------------------------------------------------------------------------------
+PREDICATE_TYPE = "https://github.com/Micky659/calibragate/predicate/gvr/v0"
+
+
+def to_intoto(record: dict[str, Any], artifacts: dict[str, str] | None = None) -> dict[str, Any]:
+    """An in-toto v1 Statement whose predicate is the GVR. Subjects are the evaluated runs (by their digest) and any
+    extra artifacts (name -> 'sha256:<hex>'), so the verdict can be attached to a build with standard tooling
+    (e.g. `cosign attest --type <PREDICATE_TYPE>` or GitHub artifact attestations)."""
+    subjects = []
+    for name, dig in (artifacts or {}).items():
+        algo, _, hexd = dig.partition(":")
+        subjects.append({"name": name, "digest": {algo or "sha256": hexd}})
+    for arm in ("base_run", "cand_run"):
+        rid = (record.get("subject") or {}).get(arm)
+        if rid:
+            subjects.append({"name": f"calibragate-run:{arm}", "digest": {"sha256": hashlib.sha256(
+                str(rid).encode()).hexdigest()}})
+    return {"_type": "https://in-toto.io/Statement/v1", "subject": subjects, "predicateType": PREDICATE_TYPE,
+            "predicate": record}
+
+
+def to_otel_span(result: dict[str, Any], record: dict[str, Any] | None = None) -> dict[str, Any]:
+    """OTLP/JSON with one `calibragate.gate` span. Attributes under `gen_ai.evaluation.ci.*` are a proposal for the
+    OpenTelemetry GenAI conventions (see docs/drafts/otel-genai-sig-issue.md); nothing in them is standard yet."""
+    import secrets
+
+    out, d = result["outcome"], result["estimate"]["delta"]
+    t1 = int(result.get("created", time.time()) * 1e9)
+    attrs: dict[str, Any] = {
+        "gen_ai.evaluation.name": "calibragate.gate",
+        "gen_ai.evaluation.ci.verdict": out["outcome"],
+        "gen_ai.evaluation.ci.blocking": bool(out["blocking"]),
+        "gen_ai.evaluation.ci.estimand": result["estimand"],
+        "gen_ai.evaluation.ci.estimate": float(d["estimate"]),
+        "gen_ai.evaluation.ci.lower": float(d["lo"]),
+        "gen_ai.evaluation.ci.upper": float(d["hi"]),
+        "gen_ai.evaluation.ci.level": float(1 - 2 * result["alpha"]),
+        "gen_ai.evaluation.ci.margin": float(result["margin"]),
+        "gen_ai.evaluation.ci.cases": int(result["cases_paired"]),
+        "gen_ai.evaluation.ci.estimator": result["method"],
+        "gen_ai.evaluation.ci.calibrated": bool(result.get("calibrated")),
+        "gen_ai.evaluation.ci.protocol_digest": result["protocol"]["digest"],
+        "gen_ai.evaluation.ci.grader_fingerprint": result["judge"]["fingerprint"],
+    }
+    if record:
+        attrs["gen_ai.evaluation.ci.record_id"] = record["id"]
+        attrs["gen_ai.evaluation.ci.record_digest"] = record["integrity"]["digest"]
+
+    def val(v: Any) -> dict[str, Any]:
+        if isinstance(v, bool):
+            return {"boolValue": v}
+        if isinstance(v, int):
+            return {"intValue": str(v)}
+        if isinstance(v, float):
+            return {"doubleValue": v if math.isfinite(v) else 0.0}
+        return {"stringValue": str(v)}
+
+    span = {"traceId": secrets.token_hex(16), "spanId": secrets.token_hex(8), "name": "calibragate.gate",
+            "kind": 1, "startTimeUnixNano": str(t1), "endTimeUnixNano": str(t1),
+            "attributes": [{"key": k, "value": val(v)} for k, v in attrs.items()],
+            "status": {"code": 2 if out["blocking"] else 1, "message": out["outcome"]}}
+    return {"resourceSpans": [{"resource": {"attributes": [{"key": "service.name",
+                                                            "value": {"stringValue": "calibragate"}}]},
+                               "scopeSpans": [{"scope": {"name": "calibragate", "version": result["tool"]["version"]},
+                                               "spans": [span]}]}]}

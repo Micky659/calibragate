@@ -12,8 +12,8 @@ the evidence is not there yet. The rules it grades by are read from the base bra
 exam.
 
 ```bash
-pip install calibragate        # Python 3.10+
-calibragate demo --open        # offline, a few seconds, no API key
+pip install calibragate        # Python 3.10+; installs the `calibragate` and `cg` commands
+cg demo --open                 # offline, a few seconds, no API key
 ```
 
 [**Live demo report →**](https://micky659.github.io/calibragate/) · [Example PR comment](https://github.com/Micky659/calibragate/blob/master/docs/pr-comment.md) · [GateBench](https://github.com/Micky659/calibragate/blob/master/docs/gatebench.md)
@@ -37,6 +37,7 @@ calibragate label BASE.jsonl PR.jsonl   # ~10 minutes of blind grading turns adv
 | 4 | `STALE` | the recording no longer matches the code, so it is not evidence | yes |
 | 5 | `CONTRACT_VIOLATION` | the agent broke a rule it used to follow (tool order, schema, citation) | yes |
 | 6 | `PROTOCOL_CHANGE` | the PR edits its own grading rules; graded under main's instead | yes |
+| 7 | `ENVIRONMENT_DRIFT` | a live control arm shows the world moved under the baseline (model, API, tools): refresh it | yes |
 | 10 | `ADVISORY` | looks fine, but no human has checked the grader | no |
 
 Other codes are errors, never verdicts: 64 usage, 65 bad data, 66 missing file, 69 grader unavailable, 70 internal
@@ -132,6 +133,36 @@ main's rules. Add `evals/` and `.github/workflows/` to CODEOWNERS and make the c
 `calibragate verify` detects edits. The same result goes out as SARIF (code scanning), JUnit (any CI test tab),
 OpenTelemetry `gen_ai.evaluation.result` events and an HTML report.
 
+## Quick start, end to end
+
+```bash
+pip install calibragate
+cg init                                        # evals/gate.toml, evals/cases.yaml and the workflow
+cg record app.agent:run --cases evals/cases.yaml --out runs/base.jsonl   # on main: every model and tool call, no decorators
+git switch my-change
+cg record app.agent:run --cases evals/cases.yaml --out runs/pr.jsonl     # replays unchanged calls, live from the first divergence
+cg check runs/base.jsonl runs/pr.jsonl --md comment.md
+cg label runs/base.jsonl runs/pr.jsonl         # blind labels: the verdict becomes calibrated, not advisory
+cg check runs/base.jsonl runs/pr.jsonl --until decided   # if NOT_ENOUGH_EVIDENCE: add repeats, look by look
+```
+
+## New in 0.4
+
+| | |
+|---|---|
+| **Zero-decorator capture** | `cg record module:fn` patches the OpenAI and Anthropic SDKs (sync, async, streaming) and `httpx`/`requests` for configured model hosts. Steps are attributed from OTel GenAI spans, then LangGraph / Agents SDK names, then `file:line`. Replay is 1:1 per repeat and goes live at the first divergence or serving change |
+| **Recording store** | recordings live outside the PR, content-addressed under an agent fingerprint: an orphan `calibragate/data` branch by default, or a folder, Actions artifacts, S3 or OCI (`cg store`) |
+| **Sequential verdicts** | `cg check --until decided`: group-sequential looks (O'Brien–Fleming to pass, Pocock against harm) instead of re-running until green; anytime-valid intervals for unbounded loops |
+| **Judge swap & drift** | `cg judge-swap` audits whether calibration transfers to a new grader (TOST on sensitivity, specificity and ΔJ) or says how many labels to collect; `cg drift` is an experimental anytime monitor |
+| **Ledger** | `--ledger ledger/`: one ULID file per record, a hash chain per system, label batches chained before the verdict they feed, signed `protocol_change` and `oversight.override` events; `--sign` uses Sigstore keyless signing in Actions |
+| **Control arm** | `cg control` re-records 5–10% of cases live when the baseline is old or the serving model changed; exit 7 and a refreshed baseline if the world moved |
+| **MCP server** | six tools for coding agents: `check_change`, `explain`, `what_would_decide`, `rerecord`, `request_labels`, `status`. Anything that touches the rules is refused as `PROTOCOL_CHANGE`; ten or more queries on a branch show up in the PR comment |
+| **Label queues** | `cg queue push/pull --to langfuse\|langsmith`: blind items, inclusion probabilities recorded, only drawn items used |
+| **Importers** | `cg import-graded inspect\|evalshift`: keep Inspect AI scorers or EvalShift results; CalibraGate calibrates them |
+| **Records** | GVR v0 complete, CLR v0 for labels (`cg clr`), in-toto attestations (`cg attest`), a `calibragate.gate` OTel span, a [conformance kit](https://github.com/Micky659/calibragate/tree/master/conformance-kit) and `cg evidence-pack` (pointers to EU AI Act, ISO/IEC 42001, NIST AI RMF and SOC 2 clauses, never a compliance claim) |
+| **Modelbot & badge** | a weekly workflow that certifies a switch off a retiring model and opens a PR ([template](https://github.com/Micky659/calibragate/blob/master/examples/workflows/modelbot.yml)); `cg badge` for a "gated by CalibraGate" badge |
+| **Examples** | the same agent in six frameworks ([`examples/frameworks`](https://github.com/Micky659/calibragate/tree/master/examples/frameworks)) and Inspect, Langfuse and MLflow [integrations](https://github.com/Micky659/calibragate/tree/master/integrations) |
+
 ## Also in the box
 
 | | |
@@ -150,7 +181,7 @@ OpenTelemetry `gen_ai.evaluation.result` events and an HTML report.
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }          # rules and baseline come from the merge base
-- uses: Micky659/calibragate@v0.3.0
+- uses: Micky659/calibragate@v0.4.0
   with:
     candidate: evals/runs/pr.jsonl    # baseline: the same path on the base branch
     agent: app.agent:run              # replays it first: a stale recording fails as STALE
@@ -166,19 +197,25 @@ and [nordbahn's workflow](https://github.com/Micky659/nordbahn-claims-agent/blob
 - **Labels are the price of certainty.** Per-version correction is honest but label-hungry; GateBench shows how many.
 - **Replay is not the world.** A cassette proves the PR's code produced the recorded run. It says nothing about
   traffic the cases don't cover; `calibragate add` is how coverage grows.
-- **Not yet:** recording HTTP calls below the SDK (httpx transport capture) and a Promptfoo importer.
-  `ENVIRONMENT_DRIFT`, which notices that the serving model changed between recordings, is a warning only.
-- **Ephemeral ledger.** In the Action the ledger lives only for one job unless you persist the records, so the look
-  counter there is `run_attempt`.
+- **Ledger persistence is yours.** The Action writes records for one job; commit `ledger/` or push it to the store
+  to keep the chain (and the look counter) across runs.
+- **Experimental, off by default:** the sealed holdout (it cut simulated false merges by 2.4 points but multiplied
+  NOT ENOUGH EVIDENCE by 8, so it misses its own bar), the drift monitor, and joint power tuning for the
+  correction (no measurable width gain). See [`docs/conformance.md`](https://github.com/Micky659/calibragate/blob/master/docs/conformance.md).
+- **Scaffolds are scaffolds.** The framework examples, MLflow plugin and label-queue clients are tested against
+  mocks, not live services.
 - **Simulated demo and bench.** The demo's model, grader and annotator are simulated so it runs offline; its numbers
   illustrate the method, not a benchmark.
+
+<!-- mcp-name: io.github.Micky659/calibragate -->
 
 ## Development
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev,anthropic]"
-ruff check . && pytest -q          # includes coverage simulations and a schema check of the verdict record
-calibragate bench --reps 1000      # regenerates docs/gatebench.md
+ruff check . && mypy && pytest -q  # includes coverage simulations and schema checks of the records
+cg gatebench --out docs/gatebench.md && python scripts/gatebench_charts.py
+cg conformance --md docs/conformance.md   # the statistical kill criteria (a few minutes)
 ```
 
 ## References
@@ -187,6 +224,8 @@ calibragate bench --reps 1000      # regenerates docs/gatebench.md
 - Fiedler (2026). *Bias and Uncertainty in LLM-as-a-Judge Estimation.* [arXiv:2605.06939](https://arxiv.org/abs/2605.06939)
 - Angelopoulos et al. (2023). *Prediction-Powered Inference.* Science; Angelopoulos, Duchi & Zrnic (2024). *PPI++.*
 - Zrnic & Candès (2024). *Active Statistical Inference.*
+- Jennison & Turnbull (2000). *Group Sequential Methods with Applications to Clinical Trials.*
+- Waudby-Smith & Ramdas (2024). *Estimating means of bounded random variables by betting.* JRSS-B.
 - Hill (1970). *Algorithm 396: Student's t-quantiles.* CACM.
 - Rundgren, Jordan & Erdtman (2020). *RFC 8785: JSON Canonicalization Scheme.*
 - OpenTelemetry. [*Semantic conventions for generative AI*](https://github.com/open-telemetry/semantic-conventions-genai).

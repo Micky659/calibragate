@@ -94,8 +94,9 @@ def test_label_csv_round_trip_survives_spreadsheet_quirks(tmp_path):
 
     with open(tmp_path / "q.csv", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f))
-    assert rows[1][7] == f"k:{t.item_key}"
-    rows[1][5] = "1"  # the human fills the label column
+    col = {name: i for i, name in enumerate(rows[0])}
+    assert rows[1][col["key"]] == f"k:{t.item_key}"
+    rows[1][col["human (1=pass,0=fail)"]] = "1"  # the human fills the label column
     with open(tmp_path / "q.csv", "w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f).writerows(rows)
     out = tmp_path / "labels.jsonl"

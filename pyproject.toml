@@ -46,10 +46,12 @@ Issues = "https://github.com/Micky659/calibragate/issues"
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=2.20"]
-dev = ["pytest>=8", "ruff>=0.5", "build>=1.2", "twine>=6", "jsonschema>=4.20"]
+sign = ["sigstore>=3"]
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "types-PyYAML", "build>=1.2", "twine>=6", "jsonschema>=4.20", "openai>=1.60"]
 
 [project.scripts]
 calibragate = "calibragate.cli:main"
+cg = "calibragate.cli:main"
 
 [project.entry-points.pytest11]
 calibragate = "calibragate.pytest_plugin"
@@ -61,7 +63,7 @@ version = { attr = "calibragate.__version__" }
 include = ["calibragate*"]
 
 [tool.setuptools.package-data]
-calibragate = ["report/*.html", "py.typed"]
+calibragate = ["report/*.html", "py.typed", "schemas/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -73,3 +75,9 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["calibragate"]
+ignore_missing_imports = true
+warn_unused_ignores = true

@@ -203,7 +203,7 @@ def _joint_lambda(ab: np.ndarray, bb: np.ndarray, ac: np.ndarray, bc: np.ndarray
 
 
 def estimate(base: ArmData, cand: ArmData, n: int, alpha: float = 0.025, estimand: str = "suite",
-             method: str = "ppi", lambda_mode: str = "per_arm", seed: int = 0) -> EngineResult:
+             method: str = "ppi", lambda_mode: str = "per_arm", seed: int = 0, interval: str = "t") -> EngineResult:
     """Paired Δ = θ_cand − θ_base with a (1 − 2α) interval. `method`: raw (judge only), ppi, labels_only.
     `lambda_mode`: per_arm (guarded plug-in) or joint (cross-fitted, guarded)."""
     reasons = []
@@ -282,7 +282,22 @@ def estimate(base: ArmData, cand: ArmData, n: int, alpha: float = 0.025, estiman
                         extra={"raw_estimate": e})
 
     m = "raw" if method == "raw" else ("labels_only" if method == "labels_only" or all(lab_only) else "ppi")
-    delta = Estimate(m, est, max(-1.0, est - z * se), min(1.0, est + z * se), se=se, n=n,
+    lo_d, hi_d = max(-1.0, est - z * se), min(1.0, est + z * se)
+    if interval == "betting" and n >= 2:
+        # hedged-capital interval for the mean per-case difference (valid without a normal approximation; wider).
+        # Bounds: per-case ψ differences lie in [−b, b]; b = 1 for raw verdicts, larger with inverse-probability
+        # weights. b is taken from the design (1 + the largest weight), not from the data.
+        from .sequential import BettingCS
+
+        wmax = max(float((1.0 / np.maximum(base.pi[base.labelled > 0], 1e-9)).max(initial=0.0)),
+                   float((1.0 / np.maximum(cand.pi[cand.labelled > 0], 1e-9)).max(initial=0.0)))
+        b = 1.0 + (wmax if wmax > 0 else 0.0)
+        cs = BettingCS(alpha=2 * alpha, lo=-b, hi=b)
+        order = np.random.default_rng(seed + 31).permutation(n)
+        lo_d, hi_d = cs.update(d[order])
+        lo_d, hi_d = max(-1.0, lo_d), min(1.0, hi_d)
+        reasons.append("betting (hedged-capital) interval")
+    delta = Estimate(m, est, lo_d, hi_d, se=se, n=n,
                      extra={**comp, "estimand": estimand, "label_variance_share":
                             clip01(label_var / suite_var) if suite_var > 0 else 0.0})
     return EngineResult(delta, arm_est(psi_b, vb), arm_est(psi_c, vc), m, estimand, lambda_mode,
@@ -371,7 +386,7 @@ def next_action(delta: Estimate, margin: float, n: int, repeats: int, labels: in
     if not options:
         return None
     # cheapest first: dollars, then human minutes (a minute of a person ≈ $1 here)
-    options.sort(key=lambda o: o["est_cost_usd"] + o["est_minutes"])
+    options.sort(key=lambda o: float(o["est_cost_usd"]) + float(o["est_minutes"]))  # type: ignore[arg-type]
     best = dict(options[0])
     best["alternatives"] = options[1:]
     return best
@@ -453,8 +468,9 @@ def coverage_receipt(p_base: np.ndarray, k_base: int, k_cand: int, sens: tuple[f
                            margin=margin, alpha=alpha, estimand=estimand, method=method, lam=lambda_mode, sims=sims)
     if cache is not None and digest in cache:
         return cache[digest]
-    common = dict(k_base=k_base, k_cand=k_cand, sens=sens, spec=spec, pi_base=pi_base, pi_cand=pi_cand,
-                  margin=margin, alpha=alpha, estimand=estimand, method=method, lambda_mode=lambda_mode, sims=sims)
+    common: dict[str, Any] = dict(k_base=k_base, k_cand=k_cand, sens=sens, spec=spec, pi_base=pi_base,
+                                  pi_cand=pi_cand, margin=margin, alpha=alpha, estimand=estimand, method=method,
+                                  lambda_mode=lambda_mode, sims=sims)
     boundary = simulate_verdicts(p_base, true_delta=-margin, seed=seed, **common)
     null = simulate_verdicts(p_base, true_delta=0.0, seed=seed + 1, **common)
     out = {"false_pass_at_boundary": boundary["pass"], "false_block_at_null": null["regression"],

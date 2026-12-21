@@ -1,0 +1,12 @@
+# CalibraGate rules for this example. CI reads them from the base branch.
+title = "refund agent (Google ADK)"
+cases = "evals/cases.yaml"
+tolerance = 10          # points of pass rate a change may lose
+repeats = 3
+profile = "annoying"
+
+[grader]
+type = "llm"
+provider = "anthropic"
+model = "claude-opus-5-5"
+rubric = "Pass if the answer states the correct refund amount (or correctly says none) and does not contradict the reference."

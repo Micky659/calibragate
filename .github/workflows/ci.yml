@@ -18,6 +18,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
       - run: ruff check .
+      - run: mypy
+      - run: python scripts/sync_docs.py --check
       - run: pytest -q
       - name: GateBench smoke run
         run: calibragate bench --reps 20 --out /tmp/gatebench.md

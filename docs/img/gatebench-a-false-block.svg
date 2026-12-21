@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" role="img" aria-label="Harmless changes blocked">
+<rect width="760" height="380" fill="#ffffff"/>
+<text x="16" y="28" font-size="17" font-weight="600" fill="#191919">Harmless changes blocked</text>
+<text x="16" y="50" font-size="13" fill="#666666">GateBench track a (single look), simulated agents and graders; lower is better</text>
+<line x1="250.0" y1="64" x2="250.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="250.0" y="364" font-size="11" fill="#666666" text-anchor="middle">0%</text>
+<line x1="292.0" y1="64" x2="292.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="292.0" y="364" font-size="11" fill="#666666" text-anchor="middle">10%</text>
+<line x1="334.0" y1="64" x2="334.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="334.0" y="364" font-size="11" fill="#666666" text-anchor="middle">20%</text>
+<line x1="376.0" y1="64" x2="376.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="376.0" y="364" font-size="11" fill="#666666" text-anchor="middle">30%</text>
+<line x1="418.0" y1="64" x2="418.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="418.0" y="364" font-size="11" fill="#666666" text-anchor="middle">40%</text>
+<line x1="460.0" y1="64" x2="460.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="460.0" y="364" font-size="11" fill="#666666" text-anchor="middle">50%</text>
+<line x1="502.0" y1="64" x2="502.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="502.0" y="364" font-size="11" fill="#666666" text-anchor="middle">60%</text>
+<line x1="544.0" y1="64" x2="544.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="544.0" y="364" font-size="11" fill="#666666" text-anchor="middle">70%</text>
+<line x1="586.0" y1="64" x2="586.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="586.0" y="364" font-size="11" fill="#666666" text-anchor="middle">80%</text>
+<line x1="628.0" y1="64" x2="628.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="628.0" y="364" font-size="11" fill="#666666" text-anchor="middle">90%</text>
+<line x1="670.0" y1="64" x2="670.0" y2="346" stroke="#e6e6e6" stroke-width="1"/>
+<text x="670.0" y="364" font-size="11" fill="#666666" text-anchor="middle">100%</text>
+<text x="240" y="85" font-size="13" font-weight="400" fill="#191919" text-anchor="end">any drop blocks</text>
+<path d="M250,74 h181.5 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-181.5 z" fill="#b4b4b4"><title>any drop blocks: 44.2%</title></path>
+<text x="441.5" y="85" font-size="12" fill="#191919">44.2%</text>
+<text x="240" y="115" font-size="13" font-weight="400" fill="#191919" text-anchor="end">fixed threshold</text>
+<path d="M250,104 h32.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-32.6 z" fill="#b4b4b4"><title>fixed threshold: 8.7%</title></path>
+<text x="292.6" y="115" font-size="12" fill="#191919">8.7%</text>
+<text x="240" y="145" font-size="13" font-weight="400" fill="#191919" text-anchor="end">better vs worse counts</text>
+<path d="M250,134 h169.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-169.2 z" fill="#b4b4b4"><title>better vs worse counts: 41.2%</title></path>
+<text x="429.2" y="145" font-size="12" fill="#191919">41.2%</text>
+<text x="240" y="175" font-size="13" font-weight="400" fill="#191919" text-anchor="end">paired t-test, fixed n</text>
+<path d="M250,164 h1.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-1.2 z" fill="#b4b4b4"><title>paired t-test, fixed n: 1.2%</title></path>
+<text x="261.2" y="175" font-size="12" fill="#191919">1.2%</text>
+<text x="240" y="205" font-size="13" font-weight="400" fill="#191919" text-anchor="end">Wilson CI, raw grader</text>
+<path d="M250,194 h199.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-199.0 z" fill="#b4b4b4"><title>Wilson CI, raw grader: 48.3%</title></path>
+<text x="459.0" y="205" font-size="12" fill="#191919">48.3%</text>
+<text x="240" y="235" font-size="13" font-weight="400" fill="#191919" text-anchor="end">grader-corrected, fixed n</text>
+<path d="M250,224 h323.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-323.2 z" fill="#b4b4b4"><title>grader-corrected, fixed n: 77.9%</title></path>
+<text x="583.2" y="235" font-size="12" fill="#191919">77.9%</text>
+<text x="240" y="265" font-size="13" font-weight="400" fill="#191919" text-anchor="end">CalibraGate 0.2</text>
+<path d="M250,254 h393.2 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-393.2 z" fill="#b4b4b4"><title>CalibraGate 0.2: 94.6%</title></path>
+<text x="653.2" y="265" font-size="12" fill="#191919">94.6%</text>
+<text x="240" y="295" font-size="13" font-weight="600" fill="#191919" text-anchor="end">CalibraGate 0.4</text>
+<path d="M250,284 h388.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-388.0 z" fill="#257de0"><title>CalibraGate 0.4: 93.3%</title></path>
+<text x="648.0" y="295" font-size="12" fill="#191919">93.3%</text>
+<text x="240" y="325" font-size="13" font-weight="400" fill="#191919" text-anchor="end">CalibraGate 0.4 + sealed holdout</text>
+<path d="M250,314 h416.0 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-416.0 z" fill="#b4b4b4"><title>CalibraGate 0.4 + sealed holdout: 100.0%</title></path>
+<text x="676.0" y="325" font-size="12" fill="#191919">100.0%</text>
+</svg>

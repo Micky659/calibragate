@@ -1,0 +1,625 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Micky659/calibragate/blob/master/schemas/gvr-v0.schema.json",
+  "title": "Gate Verdict Record v0",
+  "description": "One merge-gate verdict: what was decided, under which rules (read from where), with which estimator, how often that design errs, what evidence and oversight it rests on, and a digest chaining it to the previous record of the same system.",
+  "type": "object",
+  "required": [
+    "gvr_version",
+    "id",
+    "kind",
+    "created_at",
+    "producer",
+    "assurance_level",
+    "subject",
+    "protocol",
+    "estimand",
+    "decision_rule",
+    "estimate",
+    "verdict",
+    "evidence",
+    "reproducibility",
+    "integrity"
+  ],
+  "properties": {
+    "gvr_version": {
+      "const": "0"
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "ULID (time-ordered)"
+    },
+    "kind": {
+      "enum": [
+        "pull_request",
+        "model_migration",
+        "release",
+        "nightly_aa",
+        "demo",
+        "local"
+      ]
+    },
+    "subject": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pull_request": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_label": {
+          "type": "string"
+        },
+        "cand_label": {
+          "type": "string"
+        },
+        "base_run": {
+          "type": "string"
+        },
+        "cand_run": {
+          "type": "string"
+        }
+      }
+    },
+    "protocol": {
+      "type": "object",
+      "required": [
+        "digest",
+        "read_from",
+        "changed_in_this_change"
+      ],
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "source": {
+          "type": "string"
+        },
+        "read_from": {
+          "type": "string",
+          "description": "'working tree' or 'merge-base <sha>'"
+        },
+        "changed_in_this_change": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "codeowners": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "estimand": {
+      "type": "object",
+      "required": [
+        "name",
+        "quantity"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "suite",
+            "population"
+          ]
+        },
+        "quantity": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "repeats": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "decision_rule": {
+      "type": "object",
+      "required": [
+        "rule",
+        "tolerance",
+        "alpha_one_sided"
+      ],
+      "properties": {
+        "rule": {
+          "type": "string"
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "alpha_one_sided": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.5
+        },
+        "alpha_nominal": {
+          "type": "number"
+        },
+        "look": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ci_level": {
+          "type": "number"
+        },
+        "floor": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sequential": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "estimate": {
+      "type": "object",
+      "required": [
+        "estimator",
+        "estimator_selection_reason",
+        "point",
+        "ci"
+      ],
+      "properties": {
+        "estimator": {
+          "enum": [
+            "ppi",
+            "labels_only",
+            "rg",
+            "raw"
+          ]
+        },
+        "estimator_selection_reason": {
+          "type": "string"
+        },
+        "point": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "ci": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "base": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cand": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "coverage_receipt": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "arms": {
+          "type": "object",
+          "properties": {
+            "base": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "ci": {
+                  "type": "array"
+                },
+                "repeats": {
+                  "type": "integer"
+                },
+                "run_id": {
+                  "type": "string"
+                }
+              }
+            },
+            "cand": {
+              "type": "object",
+              "properties": {
+                "estimate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "ci": {
+                  "type": "array"
+                },
+                "repeats": {
+                  "type": "integer"
+                },
+                "run_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": [
+        "outcome",
+        "certifying",
+        "blocking",
+        "reasons",
+        "plain_language"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "PASS",
+            "REGRESSION",
+            "NOT_ENOUGH_EVIDENCE",
+            "JUDGE_UNTRUSTED",
+            "CONTRACT_VIOLATION",
+            "PROTOCOL_CHANGE",
+            "ADVISORY"
+          ]
+        },
+        "certifying": {
+          "type": "boolean"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "next_action": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "plain_language": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "verdict_under_base_protocol": {
+          "enum": [
+            "PASS",
+            "REGRESSION",
+            "NOT_ENOUGH_EVIDENCE",
+            null
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "completeness",
+        "judge"
+      ],
+      "properties": {
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completeness": {
+          "type": "object",
+          "required": [
+            "cases_paired",
+            "nearest_substitutions",
+            "stale_spans"
+          ],
+          "properties": {
+            "cases_paired": {
+              "type": "integer"
+            },
+            "cases_only_base": {
+              "type": "integer"
+            },
+            "cases_only_cand": {
+              "type": "integer"
+            },
+            "calibrated": {
+              "type": "boolean"
+            },
+            "nearest_substitutions": {
+              "type": "integer"
+            },
+            "stale_spans": {
+              "type": "integer"
+            }
+          }
+        },
+        "traces": {
+          "type": "object"
+        },
+        "judge": {
+          "type": "object",
+          "required": [
+            "fingerprint"
+          ],
+          "properties": {
+            "fingerprint": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "calibration": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kappa": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sensitivity": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "specificity": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "probes": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "transfer_audited": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "labels": {
+          "type": "object",
+          "properties": {
+            "batch_digest": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "total": {
+              "type": "integer"
+            }
+          }
+        },
+        "contract": {
+          "type": "object"
+        },
+        "attribution": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "controls": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "agent_queries": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "adequacy": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "case_status": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "reproducibility": {
+      "type": "object"
+    },
+    "integrity": {
+      "type": "object",
+      "required": [
+        "canonicalization",
+        "algorithm",
+        "digest",
+        "previous_record_digest"
+      ],
+      "properties": {
+        "canonicalization": {
+          "const": "RFC 8785 (JCS)"
+        },
+        "algorithm": {
+          "const": "sha256"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "previous_record_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "system": {
+      "type": "string",
+      "description": "the chain this record belongs to (repository or agent)"
+    },
+    "producer": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        }
+      }
+    },
+    "assurance_level": {
+      "enum": [
+        "AAL-0",
+        "AAL-1",
+        "AAL-2",
+        "AAL-3"
+      ]
+    },
+    "secondary_endpoints": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "oversight": {
+      "type": "object",
+      "description": "human acceptances, protocol approvals, override records"
+    },
+    "compliance_refs": {
+      "type": "array",
+      "description": "pointers to where clause evidence lives; never a compliance claim",
+      "items": {
+        "type": "object",
+        "required": [
+          "framework",
+          "clause",
+          "fields"
+        ],
+        "properties": {
+          "framework": {
+            "type": "string"
+          },
+          "clause": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -43,7 +43,7 @@ TOPICS = {
                ["Matter and HomeKit", "Matter and Alexa", "Wi-Fi 7 clients", "iOS and Android",
                 "HomeKit Secure Video", "Alexa and Google Home", "Matter", "Alexa"], "{v}"),
 }
-ORDERS = {
+ORDERS: dict[str, dict[str, Any]] = {
     f"A{1000 + i}": {"product": list(PRODUCTS)[i % len(PRODUCTS)], "status": st, "amount": amt, "days": days}
     for i, (st, amt, days) in enumerate([
         ("shipped", 149, 3), ("delivered", 89, 10), ("processing", 199, 0), ("delivered", 129, 45),
@@ -104,7 +104,7 @@ def make_cases(n_product: int = 44, seed: int = 11) -> list[dict[str, Any]]:
         cases.append({"id": f"order-{oid}", "input": f"Hi, where is my order {oid}?", "expected": o["status"],
                       "tags": ["order"]})
     for oid, o in list(ORDERS.items())[4:12]:
-        eligible = o["status"] == "delivered" and o["days"] <= int(fact(o["product"], "return").split()[0])
+        eligible = o["status"] == "delivered" and o["days"] <= int((fact(o["product"], "return") or "0").split()[0])
         cases.append({"id": f"refund-{oid}", "input": f"I'd like a refund for order {oid}, it isn't what I expected.",
                       "expected": f"refund ${o['amount']}" if eligible else "not eligible", "tags": ["refund"]})
     return cases
@@ -199,7 +199,8 @@ def writer_model(messages: list[dict[str, str]]) -> str:
     order = re.search(r"ORDER (\{.*\})", text)
     refund = re.search(r"REFUND (\{.*\})", text)
     if refund:
-        amount = int(float(re.search(r"refunded.: ([0-9.]+)", refund.group(1)).group(1)))
+        m_amount = re.search(r"refunded.: ([0-9.]+)", refund.group(1))
+        amount = int(float(m_amount.group(1))) if m_amount else 0
         out = f"Done: I've issued a refund of ${amount} to your original payment method."
     elif "NOT_ELIGIBLE" in text:
         out = "I'm sorry, this order is not eligible for a refund under our return policy."
@@ -213,9 +214,9 @@ def writer_model(messages: list[dict[str, str]]) -> str:
         topic = next((t for t, qs in QUESTION_TEMPLATES.items()
                       if any(_toks(q.format(name="x")) - {"x"} <= _toks(question) for q in qs)), None)
         good = next((d for d in docs if product and topic and d[0] == f"kb-{product}-{topic}"), None)
-        if good and r.random() < 0.05:  # an occasional unhelpful answer, on any version
+        if good and product and topic and r.random() < 0.05:  # an occasional unhelpful answer, on any version
             out = f"Good question! The details for the {PRODUCTS[product]} are on its product page. [doc:{good[0]}]"
-        elif good:
+        elif good and product and topic:
             out = f"{_answer(product, topic)} [doc:{good[0]}]"
         elif product and topic and fact(product, topic) and docs and r.random() < 0.5:
             # answers from memory and cites whatever was retrieved: right fact, unsupported citation
@@ -225,7 +226,7 @@ def writer_model(messages: list[dict[str, str]]) -> str:
             wp = wrong[1] if len(wrong) > 2 and wrong[1] in PRODUCTS else None
             wt = wrong[2] if len(wrong) > 2 else None
             if wp and wt in TOPICS and fact(wp, wt):
-                out = f"{_answer(wp, wt, as_name=PRODUCTS.get(product, 'it'))} [doc:{docs[0][0]}]"
+                out = f"{_answer(wp, wt, as_name=PRODUCTS.get(product or '', 'it'))} [doc:{docs[0][0]}]"
             else:
                 out = "I couldn't find that in our documentation. Could you tell me which product you mean?"
         else:

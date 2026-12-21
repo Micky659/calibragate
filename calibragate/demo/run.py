@@ -15,7 +15,7 @@ from ..blame import counterfactual_blame, judge_all
 from ..evaluate import Config, calibrate, evaluate
 from ..judge import Judge
 from ..labels import Label, append_labels, load_labels, sample_items
-from ..model import canonical_json
+from ..model import canonical_json, read_json
 from ..runner import record
 from . import agent as A
 
@@ -73,6 +73,7 @@ def build_demo(out: str | Path, repeats: int = 3, label_budget: int = 48, calib_
     log("mining the behavioural contract from main's passing runs")
     passed = {(t.case_id, t.repeat) for t in base.traces if verdicts[t.trace_id].passed}
     contract = contract_mod.mine(base, passed)
+    assert cfg.contract and cfg.labels and cfg.calibration  # set by the demo's gate.toml
     Path(cfg.contract).write_text(contract_mod.dump(contract), encoding="utf-8")
 
     log(f"simulated annotator labels {calib_items} historical items for calibration")
@@ -84,7 +85,7 @@ def build_demo(out: str | Path, repeats: int = 3, label_budget: int = 48, calib_
     calibrate(judge, load_labels(cfg.labels), cfg.calibration)
 
     log(f"active sampling: {label_budget} items across both runs (Neyman allocation, blind)")
-    quality_doc = json.loads(Path(cfg.calibration).read_text(encoding="utf-8"))
+    quality_doc = read_json(cfg.calibration)
     from ..evaluate import _quality_from
 
     queue = sample_items(base, cand, verdicts, label_budget, _quality_from(quality_doc), seed=42)

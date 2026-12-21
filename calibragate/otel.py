@@ -6,6 +6,17 @@ Supported inputs
 * One span per line (flattened attributes), as written by many in-process exporters.
 * OpenInference attributes (Arize Phoenix, LangChain/LlamaIndex instrumentors) and the older
   OpenLLMetry `gen_ai.prompt.N` / `traceloop.*` attributes are mapped onto GenAI semconv.
+
+GenAI semantic-convention generations (each span records the one it was written in as `calibragate.semconv`):
+* `1.36`: semconv v1.30-v1.36 era. `gen_ai.system`, `gen_ai.usage.prompt_tokens` / `completion_tokens` (older
+  still), message content as span *events* (`gen_ai.user.message`, `gen_ai.choice`, ...).
+* `1.41`: semconv v1.37-v1.41. `gen_ai.provider.name`, content as the structured attributes
+  `gen_ai.input.messages` / `gen_ai.output.messages` / `gen_ai.system_instructions`.
+* `genai-0.1`: the standalone GenAI conventions (v0.1.0), recognised by schema URL; the 1.41 attribute names,
+  plus `retrieval` operations, which are treated as data-store tool calls.
+* `openinference` / `openllmetry`: the vendor conventions above.
+Everything is normalised to the 1.41 attribute names internally; `calibragate lint --semconv 1.41` pins the
+generation a project emits and flags spans written in another.
 """
 
 from __future__ import annotations
@@ -42,6 +53,10 @@ WELL_KNOWN_OPS = {
     "invoke_workflow", "plan", "realtime_inference", "retrieval", "search_memory", "text_completion",
     "update_memory", "upsert_memory", "user_speech",
 }
+SEMCONV_GENERATIONS = ("1.36", "1.41", "genai-0.1", "openinference", "openllmetry")
+SEMCONV = "calibragate.semconv"
+_EVENT_ROLES = {"gen_ai.system.message": "system", "gen_ai.user.message": "user",
+                "gen_ai.assistant.message": "assistant", "gen_ai.tool.message": "tool"}
 _KIND = {0: "UNSPECIFIED", 1: "INTERNAL", 2: "SERVER", 3: "CLIENT", 4: "PRODUCER", 5: "CONSUMER"}
 
 
@@ -127,8 +142,68 @@ def _flat_messages(a: dict[str, Any], prefix: str) -> list[dict[str, Any]]:
     return out
 
 
-def normalise(a: dict[str, Any], name: str) -> dict[str, Any]:
+def detect_generation(a: dict[str, Any], events: list[dict[str, Any]] | None = None,
+                      schema_url: str = "") -> str | None:
+    """Which convention a span was written in (None for spans with no GenAI attributes at all)."""
+    if "openinference.span.kind" in a:
+        return "openinference"
+    if "traceloop.span.kind" in a or any(k.startswith("traceloop.") for k in a):
+        return "openllmetry"
+    if "semconv-genai" in schema_url or "/genai/" in schema_url:
+        return "genai-0.1"
+    if any(k in a for k in ("gen_ai.provider.name", "gen_ai.input.messages", "gen_ai.output.messages",
+                            "gen_ai.system_instructions")):
+        return "1.41"
+    names = {e.get("name") for e in events or []}
+    if "gen_ai.system" in a or "gen_ai.usage.prompt_tokens" in a or names & {*_EVENT_ROLES, "gen_ai.choice"} or \
+            any(k.startswith(("gen_ai.prompt", "gen_ai.completion")) for k in a):
+        return "1.36"
+    if any(k.startswith("gen_ai.") for k in a):
+        return "1.41"
+    return None
+
+
+def _event_messages(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Semconv <= 1.36 content events -> structured input / output messages."""
+    ins, outs = [], []
+    for e in events:
+        ea = e.get("attributes") or {}
+        if e.get("name") in _EVENT_ROLES:
+            content = _maybe_json(ea.get("content", ea.get("gen_ai.event.content", "")))
+            ins.append({"role": ea.get("role", _EVENT_ROLES[e["name"]]), "parts": [{"type": "text", "content": content}]})
+        elif e.get("name") == "gen_ai.choice":
+            msg = _maybe_json(ea.get("message", ea.get("content", "")))
+            text = msg.get("content") if isinstance(msg, dict) else msg
+            outs.append({"role": "assistant", "parts": [{"type": "text", "content": text}],
+                         "finish_reason": ea.get("finish_reason")})
+    return ins, outs
+
+
+def normalise(a: dict[str, Any], name: str, events: list[dict[str, Any]] | None = None,
+              schema_url: str = "") -> dict[str, Any]:
     a = dict(a)
+    gen = detect_generation(a, events, schema_url)
+    if gen:
+        a.setdefault(SEMCONV, gen)
+    if gen == "1.36":
+        if "gen_ai.system" in a:
+            a.setdefault(PROVIDER, a["gen_ai.system"])
+        if "gen_ai.usage.prompt_tokens" in a:
+            a.setdefault(INPUT_TOKENS, a["gen_ai.usage.prompt_tokens"])
+        if "gen_ai.usage.completion_tokens" in a:
+            a.setdefault(OUTPUT_TOKENS, a["gen_ai.usage.completion_tokens"])
+        ins, outs = _event_messages(events or [])
+        if ins:
+            a.setdefault(INPUT_MESSAGES, ins)
+        if outs:
+            a.setdefault(OUTPUT_MESSAGES, outs)
+        if OP not in a and (ins or outs or a.get(REQUEST_MODEL)):
+            a[OP] = "chat"
+    if a.get(OP) == "retrieval":  # genai-0.1 and later: a data-store lookup is a tool call for replay and blame
+        a["calibragate.original_operation"] = "retrieval"
+        a[OP] = "execute_tool"
+        a.setdefault(TOOL_NAME, "retrieval:" + str(a.get("gen_ai.data_source.id") or name or "datastore"))
+        a.setdefault("gen_ai.tool.type", "datastore")
     if OP in a:
         if a[OP] == "execute_tool" and TOOL_NAME not in a:
             a[TOOL_NAME] = name.replace("execute_tool", "").strip() or name
@@ -175,8 +250,9 @@ def _maybe_json(v: Any) -> Any:
 # --------------------------------------------------------------------------------------------------------
 # Import
 # --------------------------------------------------------------------------------------------------------
-def _span_from_otlp(d: dict[str, Any]) -> Span:
-    a = normalise(_attrs(d.get("attributes")), d.get("name", ""))
+def _span_from_otlp(d: dict[str, Any], schema_url: str = "") -> Span:
+    events = [{"name": e.get("name"), "attributes": _attrs(e.get("attributes"))} for e in d.get("events", [])]
+    a = normalise(_attrs(d.get("attributes")), d.get("name", ""), events, schema_url)
     status = d.get("status") or {}
     code = status.get("code", 0)
     kind = d.get("kind", 1)
@@ -191,7 +267,7 @@ def _span_from_otlp(d: dict[str, Any]) -> Span:
         status="error" if code in (2, "STATUS_CODE_ERROR", "ERROR", "error") else "ok",
         kind=_KIND.get(kind, str(kind).replace("SPAN_KIND_", "")) if not isinstance(kind, str) else
         kind.replace("SPAN_KIND_", ""),
-        events=[{"name": e.get("name"), "attributes": _attrs(e.get("attributes"))} for e in d.get("events", [])],
+        events=events,
     )
 
 
@@ -234,8 +310,9 @@ def import_otlp(doc: dict[str, Any], label: str) -> RunSet:
     spans: list[Span] = []
     for rs in doc.get("resourceSpans", []):
         for ss in rs.get("scopeSpans", rs.get("instrumentationLibrarySpans", [])):
+            url = ss.get("schemaUrl") or rs.get("schemaUrl") or ""
             for d in ss.get("spans", []):
-                spans.append(_span_from_otlp(d))
+                spans.append(_span_from_otlp(d, url))
     return RunSet(label=label, traces=_group(spans))
 
 
@@ -294,9 +371,20 @@ class Finding:
     trace: str = ""
 
 
-def lint(run: RunSet, max_findings: int = 200) -> list[Finding]:
-    """Check what CalibraGate needs from a trace (and what the GenAI conventions ask for)."""
+def lint(run: RunSet, max_findings: int = 200, semconv: str | None = None) -> list[Finding]:
+    """Check what CalibraGate needs from a trace (and what the GenAI conventions ask for). `semconv` pins the
+    convention generation the project emits (see SEMCONV_GENERATIONS)."""
     findings: list[Finding] = []
+    gens = {str(s.attributes[SEMCONV]) for t in run.traces for s in t.spans if s.attributes.get(SEMCONV)}
+    if semconv and semconv not in SEMCONV_GENERATIONS:
+        findings.append(Finding("error", "semconv-pin", f"unknown semconv generation {semconv!r}; use one of "
+                                + ", ".join(SEMCONV_GENERATIONS)))
+    elif semconv and gens - {semconv}:
+        findings.append(Finding("error", "semconv-pin", f"spans written in {', '.join(sorted(gens - {semconv}))}, "
+                                f"but the project pins {semconv}: upgrade the instrumentation or the pin"))
+    elif len(gens - {"openinference", "openllmetry"}) > 1:
+        findings.append(Finding("warn", "semconv-mixed", f"one run mixes GenAI convention generations "
+                                f"({', '.join(sorted(gens))}); pin one with --semconv"))
     seen: set[tuple[str, str]] = set()
 
     def add(sev: str, rule: str, msg: str, span: Span, trace: Trace) -> None:

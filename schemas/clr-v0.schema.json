@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Micky659/calibragate/blob/master/schemas/clr-v0.schema.json",
+  "title": "Calibration Label Record v0",
+  "description": "One human label of one AI-graded item: what the grader said, what the person said, how the item was drawn (inclusion probability, seed), who labelled it, and a digest chaining it to the previous label.",
+  "type": "object",
+  "required": ["clr_version", "item_id", "trace_digest", "arm", "judge_verdict", "human_label", "rubric_version", "inclusion_prob", "sampling_seed", "drawn_by", "annotator", "is_change_author", "anchor", "labelled_at", "time_spent_s", "surface", "prev_label_digest"],
+  "properties": {
+    "clr_version": {"const": "0"},
+    "item_id": {"type": "string", "description": "stable key of the graded item"},
+    "trace_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "arm": {"enum": ["hidden", "base", "cand"], "description": "hidden while labelling; the annotator must not know which version produced the answer"},
+    "judge_verdict": {"enum": ["pass", "fail", null]},
+    "human_label": {
+      "oneOf": [
+        {"enum": ["pass", "fail", "indeterminate"]},
+        {"type": "object", "required": ["response_set"], "properties": {"response_set": {"type": "array", "items": {"type": "string"}, "minItems": 1}}}
+      ]
+    },
+    "rubric_version": {"type": ["string", "null"]},
+    "inclusion_prob": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1},
+    "sampling_seed": {"type": ["integer", "null"]},
+    "drawn_by": {"type": "string", "description": "the sampler that chose the item (design-based inference needs it)"},
+    "annotator": {"type": "string"},
+    "is_change_author": {"type": "boolean", "description": "labels by the author of the change under test are flagged"},
+    "anchor": {"type": "boolean", "description": "part of a fixed anchor set used to audit grader swaps"},
+    "labelled_at": {"type": "string", "format": "date-time"},
+    "time_spent_s": {"type": ["number", "null"], "minimum": 0},
+    "surface": {"enum": ["cli", "web", "pr_comment", "csv", "langfuse", "langsmith", "import"]},
+    "prev_label_digest": {"type": ["string", "null"]},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "signature": {"type": "object"}
+  },
+  "additionalProperties": false
+}

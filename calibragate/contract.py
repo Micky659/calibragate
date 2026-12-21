@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -96,7 +97,7 @@ def validate(value: Any, schema: dict[str, Any], path: str = "$") -> list[str]:
     return errors
 
 
-def _upper_bound(values: list[float], slack: float) -> float:
+def _upper_bound(values: Sequence[float], slack: float) -> float:
     """Distribution-free upper tolerance: the max of N i.i.d. runs is exceeded by a new run w.p. <= 1/(N+1)."""
     if not values:
         return 0.0
@@ -135,7 +136,7 @@ def mine(run: RunSet, passed: set[tuple[str, int]] | None = None, slack: float =
         path = [START, *seq, END]
         for a, b in set(zip(path, path[1:], strict=False)):
             edges[(a, b)] += 1
-    graph = {a: {} for a in [START, *tools]}
+    graph: dict[str, dict[str, Any]] = {a: {} for a in [START, *tools]}
     for (a, b), c in sorted(edges.items()):
         graph.setdefault(a, {})[b] = round(c / n, 3)
 
@@ -190,14 +191,25 @@ def mine(run: RunSet, passed: set[tuple[str, int]] | None = None, slack: float =
         },
         "output": {"schema": output_schema, "severity": "error"} if output_schema else None,
         "citations": citation,
-        "budgets": {
-            "tokens": {"max": _upper_bound(tok, slack), "severity": "warn"},
-            "latency_ms": {"max": _upper_bound(lat, slack), "severity": "warn"},
-            "tool_calls": {"max": math.ceil(_upper_bound(ntools, slack)), "severity": "warn"},
-            "llm_calls": {"max": math.ceil(_upper_bound(nllm, slack)), "severity": "warn"},
-        },
+        "budgets": _budgets({"tokens": tok, "latency_ms": lat, "tool_calls": ntools, "llm_calls": nllm}, slack),
         "errors": {"agent_exception": "error", "tool_error_unhandled": "warn"},
     }
+
+
+def _budgets(values: dict[str, Sequence[float]], slack: float) -> dict[str, Any]:
+    """Distribution-free budgets, skipping degenerate ones: a metric that was never measured (all zero, e.g. token
+    usage the SDK did not report) would otherwise become `max: 0.0` and flag every future run."""
+    out: dict[str, Any] = {}
+    skipped = []
+    for key, vals in values.items():
+        if not vals or max(vals) <= 0:
+            skipped.append(key)
+            continue
+        bound = _upper_bound(vals, slack)
+        out[key] = {"max": math.ceil(bound) if key in ("tool_calls", "llm_calls") else bound, "severity": "warn"}
+    if skipped:
+        out["_skipped"] = {"metrics": skipped, "why": "never measured in the baseline runs (all zero)"}
+    return out
 
 
 def dump(contract: dict[str, Any]) -> str:
@@ -296,6 +308,10 @@ def check(t: Trace, contract: dict[str, Any]) -> list[Violation]:
     metrics = {"tokens": sum(t.tokens), "latency_ms": t.latency_ms, "tool_calls": len(seq),
                "llm_calls": len(t.llm_calls())}
     for key, rule in budgets.items():
+        if key.startswith("_") or not isinstance(rule, dict):
+            continue
+        if float(rule.get("max", math.inf)) <= 0:  # 0.2/0.3 contracts may carry degenerate budgets: ignore them
+            continue
         if key in metrics and rule and metrics[key] > float(rule.get("max", math.inf)):
             v(f"budgets.{key}", rule.get("severity", "warn"),
               f"{key} {metrics[key]:.0f} > budget {float(rule['max']):.0f}")

@@ -1,0 +1,9 @@
+# Statistical core, the Action, release workflows and the protocol schema need the maintainer's review.
+*                        @Micky659
+/calibragate/engine.py   @Micky659
+/calibragate/protocol.py @Micky659
+/action.yml              @Micky659
+/evals/                  @Micky659
+/calibragate.yaml        @Micky659
+/.github/workflows/      @Micky659
+/.github/CODEOWNERS      @Micky659

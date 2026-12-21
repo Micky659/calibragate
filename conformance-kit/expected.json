@@ -1,0 +1,27 @@
+{
+ "gvr/valid.json": {
+  "valid": true
+ },
+ "gvr/tampered-outcome.json": {
+  "valid": false,
+  "reason": "integrity.digest does not match the JCS digest"
+ },
+ "gvr/ledger-valid": {
+  "valid": true
+ },
+ "gvr/ledger-pruned": {
+  "valid": false,
+  "reason": "previous_record_digest does not name the record before it"
+ },
+ "clr/valid.jsonl": {
+  "valid": true
+ },
+ "clr/edited-label.jsonl": {
+  "valid": false,
+  "reason": "digest does not match the record"
+ },
+ "clr/reordered.jsonl": {
+  "valid": false,
+  "reason": "prev_label_digest does not name the record before it"
+ }
+}

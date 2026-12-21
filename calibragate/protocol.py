@@ -31,12 +31,19 @@ GATE_FILE = "evals/gate.toml"
 LEGACY_FILE = "calibragate.yaml"
 
 PRESETS: dict[str, dict[str, Any]] = {
-    # tolerance in points of true pass rate, alpha one-sided
-    "annoying": {"tolerance": 10.0, "alpha": 0.05, "inconclusive": "warn", "zero_labels": "advisory"},
-    "costly": {"tolerance": 5.0, "alpha": 0.025, "inconclusive": "block", "zero_labels": "advisory"},
-    "dangerous": {"tolerance": 3.0, "alpha": 0.025, "inconclusive": "block", "zero_labels": "block"},
-    "regulated": {"tolerance": 3.0, "alpha": 0.025, "inconclusive": "block", "zero_labels": "block"},
+    # tolerance in points of true pass rate, alpha one-sided. grace_days: how long an unlabelled grader may give
+    # non-blocking ADVISORY verdicts after the gate was set up (None: forever, 0: never).
+    "annoying": {"tolerance": 10.0, "alpha": 0.05, "inconclusive": "warn", "zero_labels": "advisory",
+                 "grace_days": None},
+    "costly": {"tolerance": 5.0, "alpha": 0.025, "inconclusive": "block", "zero_labels": "advisory",
+               "grace_days": 14},
+    "dangerous": {"tolerance": 3.0, "alpha": 0.025, "inconclusive": "block", "zero_labels": "block", "grace_days": 0},
+    "regulated": {"tolerance": 3.0, "alpha": 0.025, "inconclusive": "block", "zero_labels": "block", "grace_days": 0,
+                  "require_codeowners": True, "require_signed": True, "release_estimand": "population"},
 }
+# Largest error rate (each direction) assumed for an unlabelled grader when deciding whether a drop is so large that
+# it must be real: an uncalibrated REGRESSION blocks only if it survives this much grader error on both versions.
+SENSITIVITY_EPS = 0.15
 
 GATE_KEYS = {
     "profile": str, "estimand": str, "tolerance": (int, float), "alpha": (int, float), "inconclusive": str,
@@ -44,11 +51,13 @@ GATE_KEYS = {
     "fail_on": list, "cases": str, "contract": str, "labels": str, "judgments": str, "calibration": str,
     "title": str, "grader": dict, "judge_health": dict, "pricing": dict, "probes": (bool, dict),
     "receipt_sims": int, "agent": str, "repeats": int, "secondary": list, "budget": dict, "store": str,
+    "grace_days": int, "sensitivity_eps": (int, float), "interval": str, "sequential": str, "max_looks": int,
+    "holdout": dict,
 }
 CHOICES = {
     "profile": tuple(PRESETS), "estimand": ("suite", "population"), "inconclusive": ("block", "warn", "neutral"),
     "zero_labels": ("advisory", "block"), "method": ("auto", "ppi", "labels_only", "rg", "raw"),
-    "lambda": ("per_arm", "joint"),
+    "lambda": ("per_arm", "joint"), "interval": ("t", "betting"), "sequential": ("asym", "obf", "pocock", "cs"),
 }
 GRADER_KEYS = {"type", "provider", "model", "base_url", "api_key_env", "temperature", "effort", "samples",
                "rubric", "function", "max_flip_rate", "probe_sample", "probes"}
@@ -83,7 +92,16 @@ class Protocol:
     min_kappa: float = 0.6
     min_youden: float = 0.4
     probes: str = "on_change"  # on_change | always | off
-    receipt_sims: int = 2000
+    receipt_sims: int = 4000
+    grace_days: int | None = None
+    sensitivity_eps: float = SENSITIVITY_EPS
+    require_codeowners: bool = False
+    require_signed: bool = False
+    release_estimand: str | None = None
+    secondary: list[dict[str, Any]] = field(default_factory=list)
+    interval: str = "t"  # t | betting
+    sequential: str = "asym"  # decide-until spending: asym | obf | pocock | cs
+    max_looks: int = 5
     title: str = ""
     layout: str = "gate"  # gate | legacy
     source: str = ""
@@ -123,7 +141,7 @@ def validate_gate(data: dict[str, Any], where: str) -> None:
     for key, value in data.items():
         if key not in GATE_KEYS:
             raise _unknown(key, GATE_KEYS, where)
-        want = GATE_KEYS[key]
+        want: Any = GATE_KEYS[key]
         if isinstance(value, bool) and want in ((int, float), int):
             raise ConfigError(f"{where}: '{key}' should be a number, got {value!r}")
         if not isinstance(value, want):
@@ -141,6 +159,11 @@ def validate_gate(data: dict[str, Any], where: str) -> None:
     alpha = data.get("alpha")
     if alpha is not None and not 0 < alpha < 0.5:
         raise ConfigError(f"{where}: alpha is a one-sided error rate such as 0.025, got {alpha}")
+    eps = data.get("sensitivity_eps")
+    if eps is not None and not 0 <= eps < 0.5:
+        raise ConfigError(f"{where}: sensitivity_eps is a grader error rate below 0.5, got {eps}")
+    if data.get("grace_days") is not None and data["grace_days"] < 0:
+        raise ConfigError(f"{where}: grace_days must be 0 or more")
     for key in (data.get("grader") or {}):
         if key not in GRADER_KEYS:
             raise _unknown(key, GRADER_KEYS, f"{where} [grader]")
@@ -168,7 +191,13 @@ def protocol_from_gate(data: dict[str, Any], where: str = GATE_FILE) -> Protocol
         floor=float(floor) / 100 if floor is not None and floor > 1 else floor, method=data.get("method", "auto"),
         lambda_mode=data.get("lambda", "per_arm"), min_labels=int(data.get("min_labels", 8)), fail_on=fail_on,
         min_kappa=float(health.get("min_kappa", 0.6)), min_youden=float(health.get("min_youden", 0.4)),
-        probes=probes_mode, receipt_sims=int(data.get("receipt_sims", 2000)), title=data.get("title", ""),
+        probes=probes_mode, receipt_sims=int(data.get("receipt_sims", 4000)), title=data.get("title", ""),
+        secondary=[dict(x) for x in (data.get("secondary") or [])], interval=str(data.get("interval", "t")),
+        sequential=str(data.get("sequential", "asym")), max_looks=int(data.get("max_looks", 5)),
+        grace_days=data.get("grace_days", preset.get("grace_days")),
+        sensitivity_eps=float(data.get("sensitivity_eps", SENSITIVITY_EPS)),
+        require_codeowners=bool(preset.get("require_codeowners", False)),
+        require_signed=bool(preset.get("require_signed", False)), release_estimand=preset.get("release_estimand"),
         layout="gate", digest=gate_digest(data))
 
 
@@ -239,6 +268,10 @@ def build(path: Path | None, data: dict[str, Any] | None = None) -> tuple[Protoc
     if is_gate:
         proto = protocol_from_gate(data, where)
         grader = dict(data.get("grader") or {})
+        if path is not None:  # evals/grader.lock pins who grades (a judge swap when it changes, not a rule change)
+            from .golden import LOCK_FILE, apply_lock, read_lock
+
+            grader = apply_lock(grader, read_lock(path.resolve().parent / LOCK_FILE))
         root = path.resolve().parent.parent if path and path.parent.name == "evals" else \
             (path.resolve().parent if path else Path.cwd())
     else:
@@ -251,14 +284,20 @@ def build(path: Path | None, data: dict[str, Any] | None = None) -> tuple[Protoc
                      repeats=int(data.get("repeats", 3)))
     defaults = {"cases": "cases.yaml", "contract": "contract.yaml", "labels": "labels.jsonl",
                 "judgments": "judgments.jsonl", "calibration": "calibration.json"} if is_gate else \
-        {"contract": None, "labels": "labels.jsonl", "judgments": ".calibragate/judgments.jsonl",
-         "calibration": ".calibragate/calibration.json", "cases": None}
+        {"contract": None, "labels": "labels.jsonl", "judgments": "evals/judgments.jsonl",
+         "calibration": "evals/calibration.json", "cases": None}
     for key, default in defaults.items():
         value = data.get(key, default)
         if value and not Path(value).is_absolute():
             # gate.toml lives in evals/: its paths are relative to evals/ unless they start with evals/
             value = str((root / value) if is_gate and str(value).replace("\\", "/").startswith("evals/")
                         else base / value)
+        if not is_gate and key in ("judgments", "calibration") and key not in data and value:
+            old_place = base / ".calibragate" / Path(str(value)).name
+            if old_place.exists() and not Path(value).exists():  # 0.2/0.3 default, git-ignored: keep reading it
+                print(f"calibragate: reading {old_place} (git-ignored, so CI never sees it); move it to {value}",
+                      file=sys.stderr)
+                value = str(old_place)
         setattr(plumb, key, value)
     if plumb.contract is None and is_gate is False:  # legacy: auto-detect a mined contract next to the config
         for guess in (base / "contract.yaml", base / "evals" / "contract.yaml"):
@@ -305,9 +344,21 @@ class ProtocolDiff:
     changed: bool = False
     reasons: list[str] = field(default_factory=list)
     base_files: dict[str, str] = field(default_factory=dict)  # kind -> temp path with the base version
+    # what kind of change each reason is: grading_rule | cases | labels | contract | judgments | judge_swap
+    classes: dict[str, list[str]] = field(default_factory=dict)
+    judge_swap: list[str] = field(default_factory=list)  # the grader model changed: calibration must transfer
+
+    def add(self, cls: str, reasons: list[str]) -> None:
+        if reasons:
+            self.classes.setdefault(cls, []).extend(reasons)
+            if cls == "judge_swap":
+                self.judge_swap += reasons
+            else:
+                self.reasons += reasons
 
     def as_dict(self) -> dict[str, Any]:
-        return {"ref": self.ref, "commit": self.commit, "changed": self.changed, "reasons": self.reasons}
+        return {"ref": self.ref, "commit": self.commit, "changed": self.changed, "reasons": self.reasons,
+                "classes": self.classes, "judge_swap": self.judge_swap}
 
 
 def _cases_from_text(text: str, name: str) -> list[dict[str, Any]]:
@@ -397,8 +448,17 @@ def anchor(config_path: Path, plumb: Plumbing, ref: str, workdir: Path) -> Proto
     base_data = _load_raw(tmp_cfg)
     pr_data = _load_raw(config_path)
     gate_changes = diff_gate(base_data, pr_data)
-    if gate_changes:
-        diff.reasons += [f"grading rule changed: {c}" for c in gate_changes]
+    swap_keys = tuple(f"grader.{k}:" for k in ("provider", "model", "temperature", "effort", "base_url",
+                                                 "api_key_env", "samples"))
+    diff.add("judge_swap", [f"grader changed: {c}" for c in gate_changes if c.startswith(swap_keys)])
+    diff.add("grading_rule", [f"grading rule changed: {c}" for c in gate_changes if not c.startswith(swap_keys)])
+    from .golden import LOCK_FILE, diff_lock
+
+    rel_lock = repo_relative(config_path.resolve().parent / LOCK_FILE, cwd)
+    base_lock_text = show(commit, rel_lock, cwd) if rel_lock else None
+    pr_lock = config_path.resolve().parent / LOCK_FILE
+    if base_lock_text and pr_lock.exists():
+        diff.add("judge_swap", diff_lock(json.loads(base_lock_text), json.loads(pr_lock.read_text(encoding="utf-8"))))
     for kind in ("cases", "labels", "contract", "judgments"):
         path = getattr(plumb, kind)
         if not path:
@@ -414,13 +474,13 @@ def anchor(config_path: Path, plumb: Plumbing, ref: str, workdir: Path) -> Proto
         tmp.write_text(base_text, encoding="utf-8")
         diff.base_files[kind] = str(tmp)
         if kind == "cases":
-            diff.reasons += diff_cases(_cases_from_text(base_text, rel), _cases_from_text(pr_text, rel)) \
-                if pr_text else ["the cases file was deleted"]
+            diff.add("cases", diff_cases(_cases_from_text(base_text, rel), _cases_from_text(pr_text, rel))
+                     if pr_text else ["the cases file was deleted"])
         elif kind == "labels":
-            diff.reasons += diff_labels(base_text, pr_text)
+            diff.add("labels", diff_labels(base_text, pr_text))
         elif kind == "judgments":
-            diff.reasons += diff_append_only(base_text, pr_text, "cached grader verdicts")
+            diff.add("judgments", diff_append_only(base_text, pr_text, "cached grader verdicts"))
         elif kind == "contract" and yaml.safe_load(base_text) != yaml.safe_load(pr_text or "{}"):
-            diff.reasons.append("the behavioural contract changed")
+            diff.add("contract", ["the behavioural contract changed"])
     diff.changed = any(not r.startswith(("not a git", f"{rel_cfg} does not exist")) for r in diff.reasons)
     return diff

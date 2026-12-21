@@ -129,17 +129,25 @@ def test_sdk_like_objects_hash_by_content():
 # --------------------------------------------------------------------------------------------------------------
 # 18. async agents inside a running loop
 # --------------------------------------------------------------------------------------------------------------
-def test_arun_case_inside_a_running_loop():
+def test_async_agents_work_inside_a_running_loop():
+    @cg.tool
+    def lookup(x):
+        return x.upper()
+
     async def agent(q):
-        return f"echo {q}"
+        await asyncio.sleep(0)
+        return f"echo {lookup(q)}"
 
     async def main_():
-        with pytest.raises(RuntimeError, match="arun_case"):
-            cg.run_case(agent, {"id": "x", "input": "a"})
-        return await cg.arun_case(agent, {"id": "x", "input": "a"})
+        sync_trace = cg.run_case(agent, {"id": "x", "input": "a"})  # detected: runs on a worker loop
+        async_trace = await cg.arun_case(agent, {"id": "x", "input": "a"})
+        return sync_trace, async_trace
 
-    trace = asyncio.run(main_())
-    assert trace.output_text == "echo a" and not trace.error
+    sync_trace, async_trace = asyncio.run(main_())
+    for trace in (sync_trace, async_trace):
+        assert trace.output_text == "echo A" and not trace.error
+        tool = trace.tool_calls()[0]
+        assert tool.parent_id == trace.root.span_id  # the tool span nests under this case, not floating
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -312,12 +320,13 @@ def test_mcp_server_legacy_and_modern(demo, tmp_path):
     ]
     stdin = io.StringIO("\n".join(json.dumps(m) for m in msgs) + "\n")
     stdout = io.StringIO()
-    serve(str(tmp_path / "result.json"), stdin=stdin, stdout=stdout)
+    serve(str(tmp_path / "result.json"), stdin=stdin, stdout=stdout, state_dir=str(tmp_path / "state"))
     replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
     assert [x["id"] for x in replies] == [1, 2, 3, 4, 5]  # the notification gets no reply
     assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
     tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
-    assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
+    assert not any(t["annotations"]["destructiveHint"] for t in tools.values())
+    assert {n for n, t in tools.items() if not t["annotations"]["readOnlyHint"]} == {"rerecord", "request_labels"}
     assert "REGRESSION" in replies[2]["result"]["content"][0]["text"]
     assert replies[3]["result"]["supportedVersions"] == ["2026-07-28"]
     assert replies[4]["result"]["isError"] is True
@@ -381,7 +390,7 @@ def test_init_scaffolds_and_never_overwrites(tmp_path):
     assert (tmp_path / "evals" / "gate.toml").read_text(encoding="utf-8") == "# mine\n"
     import yaml
 
-    yaml.safe_load((tmp_path / ".github" / "workflows" / "agent-gate.yml").read_text(encoding="utf-8"))
+    yaml.safe_load((tmp_path / ".github" / "workflows" / "calibragate.yml").read_text(encoding="utf-8"))
 
 
 def test_add_turns_a_trace_into_a_case(demo, tmp_path):

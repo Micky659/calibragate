@@ -12,3 +12,6 @@ site/
 .calibragate/
 calibragate-demo/
 .idea
+.impeccable/
+/gatebench.json
+/conformance.json

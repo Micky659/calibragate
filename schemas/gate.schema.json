@@ -25,7 +25,16 @@
     "receipt_sims": {"type": "integer", "minimum": 0},
     "probes": {"oneOf": [{"type": "boolean"}, {"type": "object"}]},
     "judge_health": {"type": "object", "properties": {"min_kappa": {"type": "number"}, "min_youden": {"type": "number"}}, "additionalProperties": false},
-    "secondary": {"type": "array"},
+    "secondary": {"type": "array", "description": "Secondary endpoints, tested behind the primary (gatekept, BH) and in the Pareto IUT.",
+      "items": {"type": "object", "required": ["metric"], "additionalProperties": false, "properties": {
+        "metric": {"enum": ["cost", "tokens", "latency", "latency_p95", "tool_calls", "llm_calls", "errors"]},
+        "max_increase": {"type": "number", "minimum": 0}, "absolute": {"type": "boolean"}, "blocking": {"type": "boolean"}}}},
+    "interval": {"enum": ["t", "betting"], "default": "t", "description": "t (Satterthwaite) or a betting (hedged-capital) interval"},
+    "sequential": {"enum": ["asym", "obf", "pocock", "cs"], "default": "asym", "description": "Spending for `--until decided`"},
+    "max_looks": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5},
+    "holdout": {"type": "object", "additionalProperties": false, "properties": {
+      "sealed": {"type": "number", "minimum": 0.1, "maximum": 0.5}, "salt": {"type": "string"},
+      "queries": {"type": "integer", "minimum": 1}, "budget_file": {"type": "string"}}},
     "budget": {"type": "object"},
     "pricing": {"type": "object", "additionalProperties": {"type": "object", "properties": {"input": {"type": "number"}, "output": {"type": "number"}}}},
     "grader": {

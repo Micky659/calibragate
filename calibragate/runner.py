@@ -30,22 +30,15 @@ def git_meta() -> dict[str, Any]:
     return meta
 
 
-def resolve_agent(spec: str | Callable[[Any], Any]) -> Callable[[Any], Any]:
-    """`module:function` -> the function, with an error that says what to fix."""
+def resolve_agent(spec: str | Callable[[Any], Any], capture: Any = None) -> Callable[[Any], Any]:
+    """`module:function` -> the function, with an error that says what to fix. Zero-decorator capture is installed
+    first, so model clients the module creates at import time are recorded too (`CALIBRAGATE_CAPTURE=0` opts out)."""
+    from . import capture as cap
+
+    cap.install(capture)
     if callable(spec):
         return spec
-    if ":" not in str(spec):
-        raise ValueError(f"agent should be module:function (e.g. app.agent:run), got {spec!r}")
-    try:
-        fn = load_callable(spec)
-    except ModuleNotFoundError as exc:
-        raise ValueError(f"cannot import the agent module in {spec!r}: {exc}. Run from the project root or set "
-                         "PYTHONPATH") from exc
-    except AttributeError as exc:
-        raise ValueError(f"{spec!r}: the module has no such function ({exc})") from exc
-    if not callable(fn):
-        raise ValueError(f"{spec!r} is not callable")
-    return fn
+    return load_callable(str(spec), "agent")
 
 
 def record(agent: str | Callable[[Any], Any], cases: list[dict[str, Any]], label: str, repeats: int = 1,
@@ -93,6 +86,7 @@ def replay(agent: str | Callable[[Any], Any], cassette: RunSet, cases: dict[str,
     stats: Counter = Counter()
     stale: list[dict[str, str]] = []
     changed: list[str] = []
+    cut_points: list[str] = []
     for k, t in enumerate(cassette.traces):
         case = (cases or {}).get(t.case_id) or {"id": t.case_id, "input": t.input, "expected": t.expected,
                                                 "tags": t.tags}
@@ -100,14 +94,21 @@ def replay(agent: str | Callable[[Any], Any], cassette: RunSet, cases: dict[str,
                           faults=list(faults or []))
         new = run_case(fn, case, session, repeat=t.repeat)
         stats.update(session.stats)
-        if new.error and "StaleCassette" in new.error:
+        cut_points += [f"{t.case_id}#{t.repeat}: {w}" for w in session.cut_points]
+        if new.error and ("StaleCassette" in new.error or "StaleRecording" in new.error):
             stale.append({"case_id": t.case_id, "repeat": str(t.repeat), "error": new.error[:300]})
         elif new.output_text != t.output_text and not faults:
             changed.append(t.case_id)
         out.traces.append(new)
         if progress:
             progress(k + 1, len(cassette.traces))
+    after = int(stats.get("after_cut", 0))
+    validity = {"replayed": int(stats.get("capture_replayed", 0)) + int(stats.get("llm_recorded", 0)),
+                "cut_points": cut_points[:20], "after_cut": after, "after_cut_live": int(stats.get("after_cut_live", 0)),
+                "replay_validity": (int(stats.get("after_cut_live", 0)) / after) if after else None,
+                "serving_mismatch": int(stats.get("serving_mismatch", 0))}
     report = {"traces": len(cassette.traces), "stale": stale, "output_changed": sorted(set(changed)),
+              "replay_validity": validity,
               "stats": dict(stats), "substituted": int(stats.get("tool_nearest", 0)),
               "legacy_llm_spans": int(stats.get("llm_legacy", 0)),
               "fresh": not stale and not changed and not stats.get("tool_nearest", 0)}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Micky659/calibragate",
+  "title": "CalibraGate",
+  "description": "Ask a statistically calibrated CI gate about an AI-agent change: verdict, cases, what would decide it. Read-only on the grading rules.",
+  "repository": {"url": "https://github.com/Micky659/calibragate", "source": "github"},
+  "version": "0.4.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "calibragate",
+      "version": "0.4.0",
+      "runtimeHint": "uvx",
+      "transport": {"type": "stdio"},
+      "packageArguments": [
+        {"type": "positional", "value": "mcp"},
+        {"type": "named", "name": "--result", "value": "result.json", "description": "result.json from the last `calibragate check --json`"}
+      ]
+    }
+  ]
+}

@@ -29,6 +29,7 @@ repeats as k independent samples.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from statistics import NormalDist
 from typing import Any
@@ -85,7 +86,7 @@ def cohen_kappa(y: np.ndarray, yhat: np.ndarray) -> float:
     return 1.0 if pe >= 1 else (po - pe) / (1 - pe)
 
 
-def judge_quality(human: list[int] | np.ndarray, judge: list[int] | np.ndarray, alpha: float = 0.05,
+def judge_quality(human: Sequence[int] | np.ndarray, judge: Sequence[int] | np.ndarray, alpha: float = 0.05,
                   weights: np.ndarray | None = None) -> JudgeQuality:
     y = np.asarray(human, dtype=int)
     yh = np.asarray(judge, dtype=int)
@@ -376,7 +377,38 @@ def decide(delta: Estimate, margin: float, n_cases: int, floor: float | None = N
 # -----------------------------------------------------------------------------------------------------
 def inclusion_probabilities(f: np.ndarray, budget: int, error_given_pass: float = 0.1,
                             error_given_fail: float = 0.1, boost: np.ndarray | None = None,
-                            floor_share: float = 0.25) -> np.ndarray:
+                            floor_share: float = 0.25, pi_min: float = 0.2, blend: float = 0.2) -> np.ndarray:
+    """Robust Neyman allocation: `_neyman` (below), mixed with the uniform design and floored.
+
+    The Neyman weights are only optimal if the assumed grader error rates are right; with a new grader they are
+    guesses, and items the design thought were safe get tiny π and huge 1/π weights. Two guards (both keep the
+    expected number of labels at `budget`): a mixture π = (1 − blend)·π_Neyman + blend·budget/n, which bounds the
+    variance loss against uniform sampling by 1/(1 − blend) whatever the error rates; and a floor π ≥ π_min
+    (absolute, when the budget allows it: budget/n ≥ π_min), which caps every inverse-probability weight at
+    1/π_min = 5."""
+    f = np.asarray(f, dtype=float)
+    n = len(f)
+    if n == 0 or budget <= 0:
+        return np.zeros(n)
+    if budget >= n:
+        return np.ones(n)
+    ney = _neyman(f, budget, error_given_pass, error_given_fail, boost, floor_share)
+    uni = budget / n
+    pi = (1 - blend) * ney + blend * uni
+    floor = pi_min if uni >= pi_min else floor_share * uni
+    if (pi < floor).any():  # lift the low ones to the floor, take the difference proportionally from the rest
+        low = pi < floor
+        need = float((floor - pi[low]).sum())
+        room = pi[~low] - floor
+        if room.sum() > need > 0:
+            pi[~low] -= need * room / room.sum()
+        pi[low] = floor
+    return np.clip(pi, 1e-6, 1)
+
+
+def _neyman(f: np.ndarray, budget: int, error_given_pass: float = 0.1,
+            error_given_fail: float = 0.1, boost: np.ndarray | None = None,
+            floor_share: float = 0.25) -> np.ndarray:
     """π_j ∝ sd of the judge residual (y − f) in the item's stratum, the Neyman-optimal weight for the PPI
     correction term. For a binary judge the residual sd is sqrt(e(1−e)) with e the judge's error rate in
     that stratum; for a probabilistic judge it is sqrt(f(1−f)). `boost` up-weights informative items

@@ -10,7 +10,8 @@ import json
 import math
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +21,9 @@ from . import __version__
 from . import contract as contract_mod
 from . import engine as E
 from .align import align, first_divergence
-from .judge import Judge, JudgeConfig, JudgeError, Verdict, run_probes
+from .judge import Judge, JudgeConfig, JudgeError, Verdict, describe_probes, run_probes
 from .labels import Label, load_labels
-from .model import RunSet, Span, Trace, text_of
+from .model import RunSet, Span, Trace, read_json, text_of
 from .protocol import Protocol, ProtocolDiff, build, find_config
 from .stats import (
     ArmData,
@@ -112,11 +113,13 @@ class Config:
 def calibrate(judge: Judge, labels: list[Label], out: str | Path | None = None) -> dict[str, Any]:
     """Judge every calibration-labelled item and measure the judge against the humans."""
     usable = [lab for lab in labels if lab.human is not None and (lab.output or lab.output == "")]
-    human, pred, weights = [], [], []
+    human: list[int] = []
+    pred: list[int] = []
+    weights: list[float] = []
     disagreements = []
     for lab in usable:
         v = judge.judge(lab.input, lab.output, lab.expected)
-        human.append(lab.human)
+        human.append(int(lab.human or 0))
         pred.append(int(v.passed))
         weights.append(1.0 / lab.pi if lab.pi else 1.0)  # actively sampled labels count by inverse probability
         if int(v.passed) != lab.human:
@@ -142,7 +145,7 @@ def _quality_from(doc: dict[str, Any]) -> JudgeQuality:
 # --------------------------------------------------------------------------------------------------------
 # Metrics
 # --------------------------------------------------------------------------------------------------------
-def _pct(values: list[float], q: float) -> float:
+def _pct(values: Sequence[float], q: float) -> float:
     return float(np.percentile(values, q)) if values else 0.0
 
 
@@ -155,6 +158,18 @@ def _cost(t: Trace, pricing: dict[str, dict[str, float]]) -> float:
             tin, tout = s.tokens
             total += tin * price.get("input", 0) / 1e6 + tout * price.get("output", 0) / 1e6
     return total
+
+
+def _case_weights(cfg: Config) -> dict[str, float]:
+    """Traffic weights from the cases file (`weight` per case), for the report-only traffic estimand."""
+    if not cfg.cases or not Path(cfg.cases).exists():
+        return {}
+    try:
+        from .model import load_cases
+
+        return {str(c["id"]): float(c["weight"]) for c in load_cases(cfg.cases) if c.get("weight") is not None}
+    except (ValueError, KeyError, TypeError, OSError):
+        return {}
 
 
 def run_metrics(run: RunSet, pricing: dict[str, dict[str, float]]) -> dict[str, Any]:
@@ -272,7 +287,7 @@ def _probes(cfg: Config, judge: Judge, traces: list[Trace], verdicts: dict[str, 
     cache: dict[str, Any] = {}
     if cache_path and cache_path.exists():
         try:
-            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            cache = read_json(cache_path)
         except ValueError:
             cache = {}
     if mode == "on_change" and judge.fp in cache:
@@ -288,6 +303,56 @@ def _probes(cfg: Config, judge: Judge, traces: list[Trace], verdicts: dict[str, 
     return rep, "ran"
 
 
+def sensitivity_bound(raw_base: Estimate, raw_cand: Estimate, eps: float) -> dict[str, float]:
+    """Interval for the true Δ when the grader's sensitivity and specificity are only known to be ≥ 1 − eps, each
+    version separately (the grader may be harsher on one). Uses the raw pass-rate intervals and inverts
+    p = s·θ + (1 − t)(1 − θ) at every corner of the error box."""
+    lo_s = 1.0 - eps
+
+    def theta(p: float, s: float, t: float) -> float:
+        return float(np.clip((p - (1 - t)) / (s + t - 1), 0.0, 1.0))
+
+    corners = [(s, t) for s in (lo_s, 1.0) for t in (lo_s, 1.0)]
+    cand_hi = max(theta(raw_cand.hi, s, t) for s, t in corners)
+    cand_lo = min(theta(raw_cand.lo, s, t) for s, t in corners)
+    base_hi = max(theta(raw_base.hi, s, t) for s, t in corners)
+    base_lo = min(theta(raw_base.lo, s, t) for s, t in corners)
+    return {"lo": cand_lo - base_hi, "hi": cand_hi - base_lo, "eps": eps}
+
+
+def _grace(proto: Protocol, ctx: dict[str, Any]) -> dict[str, Any]:
+    """Whether an unlabelled grader's grace period (profile `grace_days`) is over."""
+    days = proto.grace_days
+    if days is None or proto.zero_labels == "block":
+        return {"days": days, "ends": None, "expired": False}
+    started = ctx.get("grace_started")
+    now = float(ctx.get("now") or time.time())
+    if started is None:
+        started = now  # unknown setup date: the grace period is running
+    ends = float(started) + days * 86400
+    return {"days": days, "ends": time.strftime("%Y-%m-%d", time.gmtime(ends)), "expired": now >= ends}
+
+
+def _impute(arm: ArmData, mask: np.ndarray, value: float | None) -> ArmData:
+    """A copy of the arm with the interval labels in `mask` set to `value` (None: the grader's verdict)."""
+    if not mask.any():
+        return arm
+    y = arm.y.copy()
+    y[mask] = arm.f[mask] if value is None else value
+    return ArmData(arm.case, arm.f, arm.labelled, arm.pi, y)
+
+
+def _skip_mask(run: RunSet, cases: dict[str, list[Trace]], paired: list[str], by_key: dict[str, list[Label]],
+               status: str) -> np.ndarray:
+    out = []
+    for c in paired:
+        for t in cases[c]:
+            sample = [lab for lab in by_key.get(t.item_key, []) if lab.run_id == run.run_id and lab.pi
+                      and lab.case_id == t.case_id and lab.repeat == t.repeat]
+            out.append(bool(sample) and sample[-1].status == status)
+    return np.array(out, dtype=bool)
+
+
 def look_alpha(alpha: float, look: int) -> float:
     """Error budget for the k-th look at the same change (k = 1, 2, ...): α·2/(k(k+1)). The first look gets the
     full α; the family-wise error over any number of looks stays below 2α, so re-running until green stops
@@ -299,8 +364,15 @@ def look_alpha(alpha: float, look: int) -> float:
 def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None,
              labels: list[Label] | None = None, blame: dict[str, Any] | None = None,
              progress: Any = None, protocol_diff: ProtocolDiff | None = None, look: int = 1,
-             receipt: bool = True) -> dict[str, Any]:
+             receipt: bool = True, context: dict[str, Any] | None = None,
+             alpha_override: float | None = None) -> dict[str, Any]:
+    """Grade `cand` against `base`. `context` carries facts about the repository the profile may require:
+    `grace_started` (epoch seconds the gate was set up), `now`, `codeowners` (bool: CODEOWNERS protects the rules),
+    `signed` (bool: the verdict record will be signed), `kind` ("pull_request" | "release" | ...)."""
+    ctx = dict(context or {})
     proto = cfg.protocol
+    if ctx.get("kind") == "release" and proto.release_estimand and proto.estimand != proto.release_estimand:
+        proto = replace(proto, estimand=proto.release_estimand)  # a release claims more than these cases
     judge = judge or Judge(cfg.judge, cfg.judgments)
     labels = labels if labels is not None else load_labels(cfg.labels)
     _distinct_labels(base, cand)
@@ -312,7 +384,7 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         raise ValueError("need at least two cases present in both runs")
     idx = {c: i for i, c in enumerate(paired)}
     n = len(paired)
-    alpha = look_alpha(proto.alpha, look)  # one-sided
+    alpha = alpha_override if alpha_override else look_alpha(proto.alpha, look)  # one-sided
     alpha2 = 2 * alpha  # the two-sided level the interval helpers take
 
     # 1. judge every trace (cached)
@@ -328,10 +400,12 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
     for lab in labels:
         by_key[lab.key].append(lab)
     unsure = {"base": 0, "cand": 0}
+    skipped = {"base": 0, "cand": 0}
+    interval_masks: dict[str, np.ndarray] = {}
 
     def arm(run: RunSet, cases: dict[str, list[Trace]], side: str
             ) -> tuple[ArmData, np.ndarray, list[tuple[int, int, float]]]:
-        rows_case, f, xi, pi, y, judged_pairs = [], [], [], [], [], []
+        rows_case, f, xi, pi, y, judged_pairs, iv = [], [], [], [], [], [], []
         for c in paired:
             for t in cases[c]:
                 rows_case.append(idx[c])
@@ -345,17 +419,21 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                     lab = sample[-1]
                     xi.append(1)
                     pi.append(float(lab.pi or 1.0))
-                    if lab.human is None:  # "?" — counted at its worst case for the change: pass before, fail after
-                        unsure[side] += 1
-                        y.append(1 if side == "base" else 0)
+                    if lab.human is None:  # interval label: imputed at the bound that is worst for each test
+                        (skipped if lab.status == "skipped" else unsure)[side] += 1
+                        y.append(1 if side == "base" else 0)  # PASS-test bound; the REGRESSION test reverses it
+                        iv.append(True)
                     else:
                         y.append(lab.human)
+                        iv.append(False)
                         judged_pairs.append((lab.human, int(v.passed), 1.0 / float(lab.pi or 1.0)))
                 else:
                     xi.append(0)
                     pi.append(1.0)
                     y.append(0)
+                    iv.append(False)
         data = ArmData(np.array(rows_case), np.array(f), np.array(xi), np.array(pi), np.array(y, dtype=float))
+        interval_masks[side] = np.array(iv, dtype=bool)
         sums = np.bincount(data.case, weights=data.f, minlength=n)
         counts = np.bincount(data.case, minlength=n)
         return data, sums / np.maximum(counts, 1), judged_pairs
@@ -368,7 +446,7 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
     calib_status = "missing"
     quality: JudgeQuality | None = None
     if cfg.calibration and Path(cfg.calibration).exists():
-        calib_doc = json.loads(Path(cfg.calibration).read_text(encoding="utf-8"))
+        calib_doc = read_json(cfg.calibration)
         if calib_doc.get("fingerprint") == judge.fp:
             calib_status = "current"
             quality = _quality_from(calib_doc)
@@ -377,7 +455,10 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
 
     # 4. estimates (every available estimator is reported; one is used)
     est: dict[str, Estimate] = {}
-    raw = E.estimate(base_arm, cand_arm, n, alpha, proto.estimand, "raw")
+    import functools
+
+    _est = functools.partial(E.estimate, interval=proto.interval)
+    raw = _est(base_arm, cand_arm, n, alpha, proto.estimand, "raw")
     est.update(raw_base=raw.base, raw_cand=raw.cand, raw_delta=raw.delta)
     if quality is not None and quality.m0 and quality.m1:
         p_b, p_c = float(base_arm.f.mean()), float(cand_arm.f.mean())
@@ -386,9 +467,29 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         kb_ = Counter(len(v) for v in base_cases.values()).most_common(1)[0][0]
         est["rg_delta"] = rg_delta(base_means, cand_means, quality, alpha2, repeats=kb_)
     ppi: E.EngineResult | None = None
+    interval_effect: dict[str, Any] | None = None
     if m_base >= proto.min_labels and m_cand >= proto.min_labels:
-        ppi = E.estimate(base_arm, cand_arm, n, alpha, proto.estimand,
-                         "labels_only" if proto.method == "labels_only" else "ppi", proto.lambda_mode)
+        how = "labels_only" if proto.method == "labels_only" else "ppi"
+        ppi = _est(base_arm, cand_arm, n, alpha, proto.estimand, how, proto.lambda_mode)
+        ib, ic = interval_masks["base"], interval_masks["cand"]
+        if ib.any() or ic.any():
+            # PASS test: worst case for the change (base 1, PR 0), which is how y was filled. REGRESSION test: the
+            # reverse. A third fit imputes the grader's verdict, to report how much the open items widen the CI.
+            rev_b, rev_c = _impute(base_arm, ib, 0.0), _impute(cand_arm, ic, 1.0)
+            reg = _est(rev_b, rev_c, n, alpha, proto.estimand, how, proto.lambda_mode)
+            mid = _est(_impute(base_arm, ib, None), _impute(cand_arm, ic, None), n, alpha, proto.estimand,
+                             how, proto.lambda_mode)
+            lo, hi = ppi.delta.lo, reg.delta.hi
+            interval_effect = {"unsure": dict(unsure), "skipped": dict(skipped),
+                               "widening": float((mid.delta.lo - lo) + (hi - mid.delta.hi)),
+                               "widening_from_skips": 0.0}
+            if skipped["base"] or skipped["cand"]:
+                sb = _skip_mask(base, base_cases, paired, by_key, "skipped")
+                sc = _skip_mask(cand, cand_cases, paired, by_key, "skipped")
+                lo_if_done = _est(_impute(base_arm, sb, None), _impute(cand_arm, sc, None), n, alpha,
+                                        proto.estimand, how, proto.lambda_mode).delta.lo
+                interval_effect["widening_from_skips"] = float(max(0.0, lo_if_done - lo))
+            ppi.delta = replace(ppi.delta, estimate=mid.delta.estimate, lo=lo, hi=hi)
         est.update(ppi_base=ppi.base, ppi_cand=ppi.cand, ppi_delta=ppi.delta)
 
     method = proto.method
@@ -409,6 +510,20 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
     calibrated = method in ("ppi", "rg")
     delta, cand_est, base_est = est[f"{method}_delta"], est[f"{method}_cand"], est[f"{method}_base"]
     decision = E.decide(delta.lo, delta.hi, delta.estimate, proto.margin, proto.estimand)
+    robust: dict[str, Any] | None = None
+    if not calibrated:
+        # An unlabelled grader may simply be harsher on the PR's style. A drop only counts as a regression if it
+        # survives the worst grader error we allow (each direction, independently per version).
+        robust = sensitivity_bound(est["raw_base"], est["raw_cand"], proto.sensitivity_eps)
+        if decision.verdict == "REGRESSION" and robust["hi"] >= 0:
+            decision = E.Decision("INCONCLUSIVE", f"the AI grader's pass rate dropped, but a grader {100 * proto.sensitivity_eps:.0f}% "
+                                                  "wrong in each direction could explain it (no human labels)",
+                                  proto.margin, "The AI grader says this got worse, but without human labels that "
+                                                "could be the grader reacting to a style change. Label a few answers "
+                                                "to find out.")
+        elif decision.verdict != "REGRESSION" and robust["hi"] < 0:
+            decision = E.Decision("REGRESSION", "the drop survives worst-case grader error", proto.margin,
+                                  "Worse than main, even if the AI grader were wrong a fair share of the time.")
     if proto.floor is not None and decision.verdict != "REGRESSION":
         if cand_est.hi < proto.floor:
             decision = E.Decision("REGRESSION", f"the PR's pass rate (≤ {cand_est.hi:.0%}) is below the "
@@ -440,8 +555,23 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
             pib = np.full(len(base_arm.f), max(m_base / max(len(base_arm.f), 1), 1e-3))
             pic = np.full(len(cand_arm.f), max(m_cand / max(len(cand_arm.f), 1), 1e-3))
         kb = Counter(len(v) for v in base_cases.values()).most_common(1)[0][0]
-        receipt_doc = E.coverage_receipt(base_means, kb, repeats, sens, spec, pib, pic, proto.margin, alpha,
-                                         proto.estimand, method, proto.lambda_mode, sims=proto.receipt_sims)
+        rcache_path = Path(cfg.path).parent / "receipts.json" if cfg.path else None
+        rcache: dict[str, Any] = {}
+        if rcache_path and rcache_path.exists():
+            try:
+                rcache = json.loads(rcache_path.read_text(encoding="utf-8"))
+            except ValueError:
+                rcache = {}
+        known = len(rcache)
+        receipt_doc = dict(E.coverage_receipt(base_means, kb, repeats, sens, spec, pib, pic, proto.margin, alpha,
+                                              proto.estimand, method, proto.lambda_mode, sims=proto.receipt_sims,
+                                              cache=rcache))
+        if rcache_path and len(rcache) > known:  # cached by design digest: the same design is never re-simulated
+            try:
+                keep = dict(list(rcache.items())[-200:])
+                rcache_path.write_text(json.dumps(keep, indent=0, sort_keys=True), encoding="utf-8")
+            except OSError:
+                pass
         receipt_doc["assumes"] = ("grader accuracy from the calibration set" if q_any else
                                   "a perfectly accurate grader (no calibration set): real error is higher") + \
                                  ("; labels modelled as a uniform sample at the observed rate" if method == "ppi" else "")
@@ -478,8 +608,15 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                                       "corrections will have wide intervals"})
     if unsure["base"] or unsure["cand"]:
         checks.append({"id": "LABELS_UNSURE", "status": "warn",
-                       "message": f"{unsure['base'] + unsure['cand']} label(s) marked '?' are counted at their worst "
-                                  "case (pass before, fail after)"})
+                       "message": f"{unsure['base'] + unsure['cand']} label(s) marked '?' count at their worst case "
+                                  "for each test (pass before and fail after when testing safety; the reverse when "
+                                  "testing for a regression)"})
+    if skipped["base"] or skipped["cand"]:
+        widen = (interval_effect or {}).get("widening_from_skips", 0.0)
+        checks.append({"id": "LABELS_SKIPPED", "status": "warn",
+                       "message": f"{skipped['base'] + skipped['cand']} drawn item(s) were never labelled; they count "
+                                  f"at their worst case both ways, widening the interval by {100 * widen:.1f} pts. "
+                                  "Finish them with `calibragate label` (it resumes)"})
 
     def weighted_quality(pairs: list[tuple[int, int, float]]) -> JudgeQuality | None:
         if len(pairs) < 6:
@@ -491,6 +628,10 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
     dj = None
     if q_base_s and q_cand_s and q_base_s.m0 and q_base_s.m1 and q_cand_s.m0 and q_cand_s.m1:
         dj = delta_youden(q_base_s, q_cand_s, alpha2)
+        # TOST: "no significant shift" is not evidence of no shift. Equivalence within ±0.10 must be shown before
+        # one shared calibration may correct both versions (relevant to the shared-calibration estimator).
+        dj["tost_delta"] = 0.10
+        dj["equivalent"] = bool(dj["lo"] > -0.10 and dj["hi"] < 0.10)
         if dj["lo"] > 0 or dj["hi"] < 0:
             checks.append({"id": "JUDGE_SHIFT", "status": "warn",
                            "message": f"the grader's accuracy differs between versions (ΔJ = {dj['delta']:+.2f}, "
@@ -506,9 +647,7 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                                       f"(tolerance {probes['max_flip_rate']:.0%})"})
         else:
             checks.append({"id": "JUDGE_PROBES", "status": "pass",
-                           "message": f"invariance probes held{when}: verbosity {probes['verbosity_flips']}/"
-                                      f"{probes['verbosity_n']} flips, consistency {probes['consistency_flips']}/"
-                                      f"{probes['consistency_n']}"})
+                           "message": f"invariance probes held{when}: {describe_probes(probes)}"})
     elif probes_how == "unavailable":
         checks.append({"id": "JUDGE_PROBES", "status": "warn",
                        "message": "invariance probes not run: no cached probe verdicts for this grader (offline)"})
@@ -519,7 +658,15 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                                   + "; ".join(drift[:3]) + "): part of the difference may not be your change"})
 
     # 7. contracts
-    contract_doc = contract_mod.load(cfg.contract) if cfg.contract and Path(cfg.contract).exists() else None
+    contract_path = cfg.contract
+    if not (contract_path and Path(contract_path).exists()):  # auto-detect a mined contract at the usual places
+        root = Path(cfg.path).resolve().parent if cfg.path else Path.cwd()
+        for guess in (root / "contract.yaml", root / "evals" / "contract.yaml", root.parent / "contract.yaml"):
+            if guess.exists():
+                contract_path = str(guess)
+                break
+    contract_doc = contract_mod.load(contract_path) if contract_path and Path(contract_path).exists() else None
+    cfg = replace(cfg, contract=contract_path)
     contract_part: dict[str, Any] = {"path": cfg.contract, "present": contract_doc is not None}
     new_errors: list[dict[str, Any]] = []
     viol_b: dict[tuple[str, int], list[contract_mod.Violation]] = {}
@@ -527,7 +674,7 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
     if contract_doc:
         viol_b = contract_mod.check_run(base, contract_doc)
         viol_c = contract_mod.check_run(cand, contract_doc)
-        base_rules = defaultdict(set)
+        base_rules: defaultdict[str, set[str]] = defaultdict(set)
         for (c, _r), vs in viol_b.items():
             base_rules[c].update(v.rule for v in vs)
         for (c, r), vs in viol_c.items():
@@ -594,11 +741,24 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
                        "the baseline")
     for x in shift_fail:
         reasons.append(f"tool '{x['tool']}' usage shifted {x['base']:.0%} → {x['cand']:.0%} of runs")
+    if protocol_diff is not None and protocol_diff.judge_swap:
+        checks.append({"id": "JUDGE_SWAP", "status": "warn",
+                       "message": "the grader changed (" + "; ".join(protocol_diff.judge_swap[:3]) + "). A grader swap "
+                       "is not a rule change, but the old grader's calibration only carries over once an anchor audit "
+                       "shows it transfers (`cg x judge-swap`)."})
     judge_fail = [c for c in checks if c["status"] == "fail"]
     reasons += [c["message"] for c in judge_fail]
     changed = bool(protocol_diff and protocol_diff.changed)
     if changed:
         reasons += [f"protocol: {r}" for r in protocol_diff.reasons]  # type: ignore[union-attr]
+    governance: list[str] = []
+    if proto.require_codeowners and ctx.get("codeowners") is False:
+        governance.append(f"the '{proto.profile}' profile needs a CODEOWNERS entry covering the grading rules "
+                          "(evals/); without it anyone with write access can change them")
+    if proto.require_signed and ctx.get("signed") is False:
+        governance.append(f"the '{proto.profile}' profile needs signed verdict records (`--sign`, Actions OIDC)")
+    reasons += governance
+    grace = _grace(proto, ctx)
     stat = decision.verdict
     if stat == "REGRESSION":
         outcome = "REGRESSION"
@@ -606,22 +766,41 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         outcome = "CONTRACT_VIOLATION"
     elif judge_fail:
         outcome = "JUDGE_UNTRUSTED"
-    elif changed:
+    elif changed or governance:
         outcome = "PROTOCOL_CHANGE"
-    elif stat == "INCONCLUSIVE":
+    elif stat == "INCONCLUSIVE" and calibrated:
         outcome = "NOT_ENOUGH_EVIDENCE"
     elif not calibrated:
-        outcome = "JUDGE_UNTRUSTED" if proto.zero_labels == "block" else "ADVISORY"
-        if outcome == "JUDGE_UNTRUSTED":
+        block = proto.zero_labels == "block" or grace["expired"]
+        outcome = "JUDGE_UNTRUSTED" if block else "ADVISORY"
+        if outcome == "JUDGE_UNTRUSTED" and grace["expired"] and proto.zero_labels != "block":
+            reasons.append(f"the {proto.grace_days}-day grace period for an unlabelled grader ended on "
+                           f"{grace['ends']}; label a few answers (`calibragate label`) to unblock")
+        elif outcome == "JUDGE_UNTRUSTED":
             reasons.append(f"the '{proto.profile}' profile needs a human-checked grader, but this verdict rests on "
                            "raw AI-grader verdicts (no usable labels or calibration)")
     else:
         outcome = "PASS"
+    # 9b. the decision hierarchy: secondaries behind the primary (gatekept, BH), Pareto IUT, traffic (report-only)
+    from . import hierarchy
+
+    secondary_doc = hierarchy.secondaries(base, cand, proto.secondary, alpha, outcome if outcome != "ADVISORY"
+                                          or stat != "PASS" else "PASS", cfg.pricing or DEFAULT_PRICING)
+    if secondary_doc["blocking"] and outcome in ("PASS", "ADVISORY"):
+        outcome = "REGRESSION"
+        reasons += [f"secondary endpoint: {x}" for x in secondary_doc["blocking"]]
+    weights = _case_weights(cfg)
+    traffic = None
+    if weights:
+        deltas = {c: float(np.mean([verdicts[t.trace_id].passed for t in cand_cases[c]]))
+                  - float(np.mean([verdicts[t.trace_id].passed for t in base_cases[c]])) for c in paired}
+        traffic = hierarchy.traffic_estimate(deltas, weights, alpha)
     fail_on = set(proto.fail_on)
     blocking = {
         "PASS": False, "ADVISORY": False, "PROTOCOL_CHANGE": True,
         "REGRESSION": "regression" in fail_on, "CONTRACT_VIOLATION": "contract" in fail_on,
-        "JUDGE_UNTRUSTED": "judge" in fail_on or (not calibrated and proto.zero_labels == "block"),
+        "JUDGE_UNTRUSTED": "judge" in fail_on or (not calibrated and (proto.zero_labels == "block"
+                                                                     or grace["expired"])),
         "NOT_ENOUGH_EVIDENCE": proto.inconclusive == "block" or "inconclusive" in fail_on,
     }[outcome]
     exit_code = EXIT[outcome] if blocking else (0 if outcome == "PASS" else EXIT["ADVISORY"])
@@ -634,8 +813,9 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         "JUDGE_UNTRUSTED": "The AI grader can't be trusted for this change, so no verdict was certified.",
         "PROTOCOL_CHANGE": "This PR changes how it is graded. It was graded under main's rules instead; a code owner "
                            "has to approve the rule change.",
-        "ADVISORY": decision.plain.replace("Safe to merge", "Looks fine") + " No human has checked the AI grader yet, "
-                    "so this is advisory, not a certified pass.",
+        "ADVISORY": (decision.plain.replace("Safe to merge", "Looks fine") if stat == "PASS" else decision.plain)
+                    + " No human has checked the AI grader yet, so this is advisory, not a certified verdict"
+                    + (f" (grace period until {grace['ends']})." if grace["ends"] else "."),
     }[outcome]
 
     def run_info(run: RunSet, cases: dict[str, list[Trace]]) -> dict[str, Any]:
@@ -653,12 +833,14 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         "base": run_info(base, base_cases), "cand": run_info(cand, cand_cases),
         "cases_paired": n, "cases_only_base": only_base, "cases_only_cand": only_cand,
         "alpha": alpha, "alpha_nominal": proto.alpha, "look": look, "margin": proto.margin, "floor": proto.floor,
-        "estimand": proto.estimand, "profile": proto.profile,
+        "estimand": proto.estimand, "profile": proto.profile, "grace": grace, "sensitivity_bound": robust,
+        "governance": governance,
         "method": method, "method_reason": method_reason, "calibrated": calibrated,
         "estimates": {k: v.as_dict() for k, v in est.items()},
         "estimate": {"base": base_est.as_dict(), "cand": cand_est.as_dict(), "delta": delta.as_dict()},
         "decision": decision_dict,
         "verdict": outcome, "blocking": reasons if blocking else [], "exit_code": exit_code,
+        "secondary_endpoints": secondary_doc, "traffic": traffic,
         "outcome": {"outcome": outcome, "certifying": certifying, "blocking": blocking, "reasons": reasons,
                     "next_action": decision.next_action, "plain_language": plain},
         "protocol": {"digest": proto.digest, "source": proto.source, "layout": proto.layout,
@@ -672,7 +854,8 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
             "calibration": {"status": calib_status, "quality": quality.as_dict() if quality else None},
             "sample_quality": {"base": q_base_s.as_dict() if q_base_s else None,
                                "cand": q_cand_s.as_dict() if q_cand_s else None, "delta_j": dj},
-            "labels": {"base": m_base, "cand": m_cand, "total": len(labels), "unsure": unsure},
+            "labels": {"base": m_base, "cand": m_cand, "total": len(labels), "unsure": unsure, "skipped": skipped,
+                       "interval_effect": interval_effect},
             "probes": probes, "probes_run": probes_how, "checks": checks,
         },
         "contract": contract_part,

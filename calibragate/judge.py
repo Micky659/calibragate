@@ -56,6 +56,20 @@ class Verdict:
         return {"pass": self.passed, "score": self.score, "reason": self.reason}
 
 
+def _coerce(res: Any) -> Verdict:
+    """A Python grader's return value (Verdict, bool, number or dict) as a Verdict."""
+    if isinstance(res, Verdict):
+        return res
+    if isinstance(res, bool):
+        return Verdict(res, 1.0 if res else 0.0)
+    if isinstance(res, (int, float)):
+        return Verdict(float(res) >= 0.5, float(res))
+    if isinstance(res, dict):
+        ok = bool(res.get("pass", res.get("passed")))
+        return Verdict(ok, float(res.get("score", 1.0 if ok else 0.0)), str(res.get("reason", "")))
+    raise JudgeError(f"judge function returned {type(res).__name__}; return bool, float or dict")
+
+
 class JudgeConfigError(ValueError):
     """A bad grader setting (exit 78)."""
 
@@ -106,7 +120,7 @@ class JudgeConfig:
                  "rubric": str, "function": str, "samples": int, "probe_sample": int,
                  "temperature": (int, float, type(None)), "max_flip_rate": (int, float)}
         for key, value in known.items():
-            want = types.get(key)
+            want: Any = types.get(key)
             if want and (not isinstance(value, want) or (isinstance(value, bool) and want is not str)):
                 raise JudgeConfigError(f"{where}: grader '{key}' has the wrong type ({value!r})")
         if known.get("type", "llm") not in ("llm", "python"):
@@ -134,15 +148,35 @@ class JudgeConfig:
         return stable_hash(parts, 12)
 
 
-def load_callable(spec: str) -> Callable[..., Any]:
-    if ":" not in spec:
-        raise JudgeError(f"expected module:function, got {spec!r}")
-    mod, name = spec.split(":", 1)
+class SpecError(ValueError):
+    """A `module:function` that cannot be loaded (exit 64, never a traceback)."""
+
+
+def load_callable(spec: str, what: str = "function") -> Callable[..., Any]:
+    """`module:function` (or `module:Class.method`) -> the object, with an error that says what to fix."""
+    if ":" not in str(spec):
+        raise SpecError(f"{what} should be module:function (e.g. app.agent:run), got {spec!r}")
+    mod, name = str(spec).split(":", 1)
+    if not mod or not name:
+        raise SpecError(f"{what} should be module:function, got {spec!r}")
     if os.getcwd() not in sys.path:
         sys.path.insert(0, os.getcwd())
-    obj: Any = importlib.import_module(mod)
+    try:
+        obj: Any = importlib.import_module(mod)
+    except ModuleNotFoundError as exc:
+        raise SpecError(f"cannot import module {mod!r} for the {what} {spec!r}: {exc}. Run from the project root "
+                        "or set PYTHONPATH") from exc
+    except Exception as exc:  # the user's module raised while importing: their bug, reported as such
+        raise SpecError(f"importing {mod!r} for the {what} {spec!r} failed: {type(exc).__name__}: {exc}") from exc
     for part in name.split("."):
-        obj = getattr(obj, part)
+        try:
+            obj = getattr(obj, part)
+        except AttributeError as exc:
+            have = [n for n in dir(obj) if not n.startswith("_")][:12]
+            raise SpecError(f"{spec!r}: {mod!r} has no attribute {part!r}"
+                            + (f" (it has: {', '.join(have)})" if have else "")) from exc
+    if not callable(obj):
+        raise SpecError(f"{spec!r} is not callable")
     return obj
 
 
@@ -151,7 +185,7 @@ class Judge:
     without calling a model. With `offline=True` (or CALIBRAGATE_OFFLINE=1) a verdict missing from the cache is
     an error instead of a model call."""
 
-    def __init__(self, config: JudgeConfig, cache_path: str | Path | None = ".calibragate/judgments.jsonl",
+    def __init__(self, config: JudgeConfig, cache_path: str | Path | None = "evals/judgments.jsonl",
                  offline: bool | None = None):
         self.config = config
         self.offline = (os.environ.get("CALIBRAGATE_OFFLINE", "") not in ("", "0", "false")) if offline is None \
@@ -168,6 +202,14 @@ class Judge:
                     if d.get("fp") == self.fp:
                         self._cache[d["key"]] = d
         self._fn = load_callable(config.function) if config.type == "python" else None
+        self._wants_trace = False
+        if self._fn is not None:
+            import inspect as _inspect
+
+            try:
+                self._wants_trace = "trace" in _inspect.signature(self._fn).parameters
+            except (TypeError, ValueError):
+                self._wants_trace = False
         self._client: Any = None
 
     # -- public ----------------------------------------------------------------------------------------
@@ -195,6 +237,9 @@ class Judge:
     def judge_trace(self, t: Trace) -> Verdict:
         if t.error:
             return Verdict(False, 0.0, f"agent error: {t.error[:200]}")
+        if self._fn is not None and self._wants_trace:  # a Python grader that reads the trace (e.g. imported scores)
+            self.calls += 1
+            return _coerce(self._fn(input=t.input, output=t.output_text, expected=t.expected, trace=t))
         return self.judge(t.input, t.output_text, t.expected)
 
     # -- internals ------------------------------------------------------------------------------------
@@ -216,16 +261,7 @@ class Judge:
                     raise
                 raise JudgeError(f"grader {self.config.function} must accept keyword arguments input, output and "
                                  f"expected ({exc})") from exc
-            if isinstance(res, Verdict):
-                return res
-            if isinstance(res, bool):
-                return Verdict(res, 1.0 if res else 0.0)
-            if isinstance(res, (int, float)):
-                return Verdict(float(res) >= 0.5, float(res))
-            if isinstance(res, dict):
-                ok = bool(res.get("pass", res.get("passed")))
-                return Verdict(ok, float(res.get("score", 1.0 if ok else 0.0)), str(res.get("reason", "")))
-            raise JudgeError(f"judge function returned {type(res).__name__}; return bool, float or dict")
+            return _coerce(res)
         votes = [self._llm_once(input, output, expected) for _ in range(max(1, self.config.samples))]
         if len(votes) == 1:
             return votes[0]
@@ -322,6 +358,7 @@ def parse_verdict(text: str) -> Verdict:
 
 @dataclass
 class ProbeReport:
+    deterministic: bool = False  # a Python grader: re-asking cannot change its answer, so consistency is n/a
     verbosity_flips: int = 0
     verbosity_n: int = 0
     consistency_flips: int = 0
@@ -341,7 +378,7 @@ class ProbeReport:
         return self.verbosity_rate > self.max_flip_rate or self.consistency_rate > self.max_flip_rate
 
     def as_dict(self) -> dict[str, Any]:
-        return {"verbosity_flips": self.verbosity_flips, "verbosity_n": self.verbosity_n,
+        return {"deterministic": self.deterministic, "verbosity_flips": self.verbosity_flips, "verbosity_n": self.verbosity_n,
                 "verbosity_rate": self.verbosity_rate, "consistency_flips": self.consistency_flips,
                 "consistency_n": self.consistency_n, "consistency_rate": self.consistency_rate,
                 "max_flip_rate": self.max_flip_rate, "drift": self.drift}
@@ -352,7 +389,7 @@ def run_probes(judge: Judge, traces: list[Trace], verdicts: dict[str, Verdict], 
 
     rng = random.Random(seed)
     traces = sorted(traces, key=lambda t: (t.case_id, t.repeat))  # the sample depends on the set, not its order
-    rep = ProbeReport(max_flip_rate=judge.config.max_flip_rate)
+    rep = ProbeReport(max_flip_rate=judge.config.max_flip_rate, deterministic=judge.config.type != "llm")
     k = judge.config.probe_sample
     failing = [t for t in traces if not t.error and not verdicts[t.trace_id].passed]
     for t in rng.sample(failing, min(k, len(failing))):
@@ -367,3 +404,15 @@ def run_probes(judge: Judge, traces: list[Trace], verdicts: dict[str, Verdict], 
             rep.consistency_n += 1
             rep.consistency_flips += int(v.passed != verdicts[t.trace_id].passed)
     return rep
+
+
+def describe_probes(p: dict[str, Any]) -> str:
+    """'verbosity 0/12 flips, consistency n/a (deterministic grader)': never '0/0' for a probe that did not run."""
+    def part(name: str) -> str:
+        n = int(p.get(f"{name}_n") or 0)
+        if name == "consistency" and p.get("deterministic"):
+            return "consistency n/a (deterministic grader)"
+        if not n:
+            return f"{name} n/a (nothing to probe)"
+        return f"{name} {int(p.get(f'{name}_flips') or 0)}/{n} flips"
+    return f"{part('verbosity')}, {part('consistency')}"

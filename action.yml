@@ -46,8 +46,8 @@ inputs:
     description: "Post or update a sticky PR comment on every outcome, errors included (needs pull-requests: write)"
     default: "true"
   version:
-    description: "pip requirement to install, e.g. \"calibragate==0.3.0\" or \"git+https://github.com/OWNER/calibragate@<sha>\""
-    default: "calibragate==0.3.0"
+    description: "pip requirement to install, e.g. \"calibragate==0.4.0\" or \"git+https://github.com/OWNER/calibragate@<sha>\""
+    default: "calibragate==0.4.0"
   working-directory:
     description: "Directory the paths above are relative to"
     default: "."
@@ -57,7 +57,7 @@ inputs:
 
 outputs:
   verdict:
-    description: "PASS, REGRESSION, NOT_ENOUGH_EVIDENCE, JUDGE_UNTRUSTED, CONTRACT_VIOLATION, PROTOCOL_CHANGE, ADVISORY, STALE or ERROR"
+    description: "PASS, REGRESSION, NOT_ENOUGH_EVIDENCE, JUDGE_UNTRUSTED, CONTRACT_VIOLATION, PROTOCOL_CHANGE, ADVISORY, STALE, NO_BASELINE or ERROR"
     value: ${{ steps.result.outputs.verdict }}
   delta:
     description: "Estimated change in true pass rate (fraction)"
@@ -99,7 +99,8 @@ runs:
         CG_OFFLINE: ${{ inputs.offline }}
         CG_ARGS: ${{ inputs.args }}
         CG_EVENT_BASE: ${{ github.base_ref }}
-        CG_ATTEMPT: ${{ github.run_attempt }}
+        CG_PR: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ github.token }}
         COLUMNS: "160"
       run: |
         set +e
@@ -111,13 +112,27 @@ runs:
         ref="$CG_BASE_REF"
         if [ -z "$ref" ] && [ -n "$CG_EVENT_BASE" ]; then ref="origin/$CG_EVENT_BASE"; fi
 
-        # 1. baseline: main's recording, unless given
+        # 1. baseline: main's recording, unless given. Without a base branch (a push or manual run on main) there is
+        #    nothing to compare: only check that the recording is fresh.
         base="$CG_BASELINE"
-        if [ -z "$base" ]; then
-          if [ -z "$ref" ] || [ "$ref" = "none" ]; then
-            echo "no baseline given and no base branch to read it from" > "$out/error.log"
-            echo "code=66" >> "$GITHUB_OUTPUT"; exit 0
+        nobase=""
+        if [ -z "$base" ] && { [ -z "$ref" ] || [ "$ref" = "none" ]; }; then nobase=1; fi
+        if [ -n "$nobase" ]; then
+          if [ -n "$CG_AGENT" ] && [ "$CG_FRESHNESS" != "off" ]; then
+            cases=(); [ -n "$CG_CASES" ] && cases=(--cases "$CG_CASES")
+            calibragate replay "$CG_AGENT" "$CG_CANDIDATE" "${cases[@]}" --strict --json "$out/replay.json" \
+              --md "$out/stale.md" --fix-hint "$CG_FIX" --run-url "$url" 2> >(tee "$out/error.log" >&2)
+            code=$?
+            if [ "$code" -ne 0 ]; then echo "code=$code" >> "$GITHUB_OUTPUT"; exit 0; fi
+            fresh="The recording \`$CG_CANDIDATE\` replays against this code."
+          else
+            fresh="Set \`agent:\` to also check that the recording replays against this code."
           fi
+          printf '%s\n\n%s\n' "### ⚪ CalibraGate: no pull request, nothing to compare" \
+            "This run has no base branch, so there is no verdict. $fresh" > "$out/nobase.md"
+          echo "code=0" >> "$GITHUB_OUTPUT"; exit 0
+        fi
+        if [ -z "$base" ]; then
           base="$out/baseline.jsonl"
           if ! git show "$ref:./$CG_CANDIDATE" > "$base" 2> "$out/error.log"; then
             echo "could not read $CG_CANDIDATE from $ref (is fetch-depth: 0 set on actions/checkout?)" >> "$out/error.log"
@@ -134,8 +149,15 @@ runs:
           if [ "$code" -ne 0 ]; then echo "code=$code" >> "$GITHUB_OUTPUT"; exit 0; fi
         fi
 
-        # 3. the gate
-        extra=(--look "${CG_ATTEMPT:-1}")
+        # 3. the gate. Looks are counted by distinct evidence: the state lives in the previous sticky comment, so a
+        #    re-run of the same evidence is the same look (same α, same verdict).
+        extra=()
+        [ -f "$out/replay.json" ] && extra+=(--replay-report "$out/replay.json")
+        if [ -n "$CG_PR" ]; then
+          gh api "repos/${GITHUB_REPOSITORY}/issues/${CG_PR}/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- calibragate:report -->")) | .body' > "$out/prior.md" 2>/dev/null || true
+          [ -s "$out/prior.md" ] && extra+=(--prior-state "$out/prior.md")
+        fi
         [ -n "$ref" ] && extra+=(--baseline-ref "$ref")
         if [ -n "$CG_BLAME" ]; then extra+=(--blame-file "$CG_BLAME"); else extra+=(--blame); fi
         [ "$CG_OFFLINE" = "true" ] && extra+=(--offline)
@@ -152,13 +174,17 @@ runs:
       if: always()
       shell: bash
       env:
+        GH_TOKEN: ${{ github.token }}
         CODE: ${{ steps.eval.outputs.code }}
         DIR: ${{ steps.eval.outputs.dir }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         code="${CODE:-70}"
         echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-        if [ "$code" = "4" ] && [ -f "$DIR/stale.md" ]; then
+        if [ -f "$DIR/nobase.md" ] && [ "$code" = "0" ]; then
+          echo "verdict=NO_BASELINE" >> "$GITHUB_OUTPUT"
+          cp "$DIR/nobase.md" "$DIR/comment.md"
+        elif [ "$code" = "4" ] && [ -f "$DIR/stale.md" ]; then
           echo "verdict=STALE" >> "$GITHUB_OUTPUT"
           cp "$DIR/stale.md" "$DIR/comment.md"
         elif [ -f "$DIR/result.json" ]; then
@@ -170,6 +196,18 @@ runs:
         PY
           echo "record=$DIR/gvr.json" >> "$GITHUB_OUTPUT"
           cp "$DIR/summary.md" "$DIR/comment.md"
+          # a GitHub check run with file:line annotations (needs `checks: write`; skipped quietly without it)
+          python - "$DIR/result.json" "$RUN_URL" <<'PY' || true
+        import json, os, sys
+        from calibragate.bot import GitHub, check_run, head_sha
+        r = json.load(open(sys.argv[1], encoding="utf-8"))
+        sha = head_sha()
+        if sha and os.environ.get("GITHUB_REPOSITORY"):
+            try:
+                GitHub(os.environ["GITHUB_REPOSITORY"]).create_check(check_run(r, sha, sys.argv[2]))
+            except Exception as exc:  # noqa: BLE001
+                print(f"check run not created ({exc}); add `checks: write` to the job permissions", file=sys.stderr)
+        PY
         else
           echo "verdict=ERROR" >> "$GITHUB_OUTPUT"
           python - "$DIR" "$code" "$RUN_URL" <<'PY'

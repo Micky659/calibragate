@@ -1,0 +1,41 @@
+# Modelbot: weekly, read the model feed; if the agent's model is retiring or a cheaper replacement is listed,
+# certify the switch with both arms live and open a pull request with the certificate. It never merges.
+name: calibragate-modelbot
+on:
+  schedule: [{cron: "17 6 * * 1"}]
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    env:
+      CURRENT_MODEL: ${{ vars.AGENT_MODEL }}          # the model the agent uses now
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}  # whatever the agent and grader need
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install calibragate pyyaml && pip install -r requirements.txt
+      - id: plan
+        run: |
+          cg modelbot --feed examples/models.yaml --current-model "$CURRENT_MODEL" --json plan.json
+          echo "propose=$(python -c "import json;print(json.load(open('plan.json'))['propose'])")" >> "$GITHUB_OUTPUT"
+          echo "target=$(python -c "import json;print(json.load(open('plan.json')).get('target') or '')")" >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.propose == 'True'
+        run: |
+          cg check --model "${{ steps.plan.outputs.target }}" --current-model "$CURRENT_MODEL" --yes --max-usd 10 \
+            --out migration --md migration/certificate.md --json migration/result.json || true
+          cg modelbot --feed examples/models.yaml --current-model "$CURRENT_MODEL" \
+            --certificate migration/certificate.md --pr-body pr-body.md
+      - if: steps.plan.outputs.propose == 'True'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          BRANCH="modelbot/$(echo '${{ steps.plan.outputs.target }}' | tr '/' '-')"
+          git switch -c "$BRANCH"
+          sed -i "s|$CURRENT_MODEL|${{ steps.plan.outputs.target }}|g" agent_config.yaml  # adapt to where your model lives
+          git add -A && git -c user.name=calibragate-modelbot -c user.email=modelbot@users.noreply.github.com \
+            commit -m "Switch the agent to ${{ steps.plan.outputs.target }} (certificate attached)"
+          git push -u origin "$BRANCH"
+          gh pr create --title "Model switch: ${{ steps.plan.outputs.target }}" --body-file pr-body.md

@@ -390,6 +390,10 @@ class RunSet:
 
     @classmethod
     def load(cls, path: str | Path, label: str | None = None) -> RunSet:
+        if str(path).startswith("store://"):  # a content-addressed recording (see calibragate.store)
+            from .store import load_uri
+
+            return load_uri(str(path), label)
         path = Path(path)
         if path.suffix == ".json":
             from .otel import import_otlp  # OTLP JSON export
@@ -437,10 +441,19 @@ def load_cases(path: str | Path) -> list[dict[str, Any]]:
     else:
         items = [_json(line, path, k + 1) for k, line in enumerate(text.splitlines()) if line.strip()]
     cases = []
+    drafts = 0
     for i, item in enumerate(items):
         if not isinstance(item, dict) or "input" not in item:
             raise ValueError(f"{path}: case {i} needs an 'input' field")
+        if item.get("input") == "TODO" or item.get("expected") == "TODO":
+            drafts += 1  # a draft from `cg init`: skipped until someone writes it
+            continue
         cases.append({"id": str(item.get("id", i)), **item})
+    if drafts:
+        import sys
+
+        print(f"calibragate: skipping {drafts} draft case(s) in {path} (input or expected is still TODO)",
+              file=sys.stderr)
     return cases
 
 
@@ -450,6 +463,16 @@ def _json(text: str, path: str | Path, line: int | None = None) -> Any:
     except json.JSONDecodeError as exc:
         where = f"{path}:{line}" if line else str(path)
         raise ValueError(f"{where}: not valid JSON ({exc.msg} at column {exc.colno})") from exc
+
+
+def read_json(path: str | Path) -> Any:
+    """json.load with the file name in the error (the JSONDecodeError carries `calibragate_path`)."""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        exc.calibragate_path = str(path)  # type: ignore[attr-defined]
+        raise
 
 
 def iter_jsonl(path: str | Path) -> Iterable[dict[str, Any]]:

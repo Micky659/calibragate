@@ -1,0 +1,334 @@
+{
+ "gvr_version": "0",
+ "$schema": "https://github.com/Micky659/calibragate/blob/master/schemas/gvr-v0.schema.json",
+ "id": "01KDVDNA00EV5RPV4B98RZ9JVP",
+ "kind": "demo",
+ "created_at": "2026-01-01T00:00:00Z",
+ "system": "kit",
+ "producer": {
+  "name": "calibragate",
+  "version": "0.3.0",
+  "uri": "https://github.com/Micky659/calibragate"
+ },
+ "assurance_level": "AAL-0",
+ "subject": {
+  "repository": null,
+  "pull_request": null,
+  "head_ref": "pr-142-cut-token-cost",
+  "base_ref": "main",
+  "head_sha": "f3b7d20",
+  "base_label": "main",
+  "cand_label": "pr-142",
+  "base_run": "d78af0cfe98b",
+  "cand_run": "736fe786891f"
+ },
+ "protocol": {
+  "digest": "sha256:78845bb5df815be262358773f7910aaf64c89cc2cb967de8de58bcbc5094e34c",
+  "source": "C:\\Users\\aksha\\AppData\\Local\\Temp\\tmpp5x2ofpp\\demo\\evals\\gate.toml",
+  "read_from": "working tree",
+  "changed_in_this_change": false,
+  "reasons": [],
+  "profile": "dangerous",
+  "codeowners": null
+ },
+ "estimand": {
+  "name": "suite",
+  "quantity": "change in true pass rate, PR minus baseline, paired by case",
+  "scope": "these test cases",
+  "cases": 53,
+  "repeats": 3
+ },
+ "decision_rule": {
+  "rule": "PASS if lower bound >= -tolerance; REGRESSION if upper bound < 0; otherwise NOT_ENOUGH_EVIDENCE",
+  "tolerance": 0.03,
+  "alpha_one_sided": 0.025,
+  "alpha_nominal": 0.025,
+  "look": 1,
+  "ci_level": 0.95,
+  "floor": 0.8,
+  "sequential": null
+ },
+ "estimate": {
+  "estimator": "ppi",
+  "estimator_selection_reason": "29 + 24 human labels drawn from these two runs correct the AI grader on each version separately (base: PPI++ λ = 1.00 (judge–human correlation 0.80 on 29 labels); PR: PPI++ λ = 0.86 (judge–human correlation 0.78 on 24 labels))",
+  "point": -0.28484622224119155,
+  "ci": [
+   -0.449484435330557,
+   -0.12020800915182611
+  ],
+  "base": 0.9291939490869413,
+  "cand": 0.6443477268457496,
+  "arms": {
+   "base": {
+    "estimate": 0.9291939490869413,
+    "ci": [
+     0.8690038610010958,
+     0.9893840371727868
+    ],
+    "repeats": 3,
+    "run_id": "d78af0cfe98b"
+   },
+   "cand": {
+    "estimate": 0.6443477268457496,
+    "ci": [
+     0.49110643180594166,
+     0.7975890218855575
+    ],
+    "repeats": 3,
+    "run_id": "736fe786891f"
+   }
+  },
+  "coverage_receipt": {
+   "false_pass_at_boundary": 0.0095,
+   "false_block_at_null": 0.0115,
+   "inconclusive_at_null": 0.968,
+   "coverage_at_null": 0.98075,
+   "coverage_at_boundary": 0.983,
+   "sims": 4000,
+   "design_digest": "sha256:5747bc0314d38861",
+   "target_alpha": 0.025,
+   "plain": "designs like this wrongly approve a 3-pt regression 0.9% of the time (4,000 simulations)",
+   "assumes": "grader accuracy from the calibration set; labels modelled as a uniform sample at the observed rate"
+  }
+ },
+ "secondary_endpoints": {
+  "gate": "no secondary endpoints configured",
+  "endpoints": [],
+  "pareto_noninferior": null,
+  "blocking": []
+ },
+ "verdict": {
+  "outcome": "REGRESSION",
+  "certifying": false,
+  "blocking": true,
+  "verdict_under_base_protocol": null,
+  "reasons": [
+   "8 case(s) break error-level contract rules that held on the baseline"
+  ],
+  "next_action": null,
+  "plain_language": "Worse for these cases: about 28 of every 100 answers that used to pass now fail (at least 12, maybe 45).",
+  "exit_code": 1
+ },
+ "evidence": {
+  "key": null,
+  "completeness": {
+   "cases_paired": 53,
+   "cases_only_base": 0,
+   "cases_only_cand": 0,
+   "calibrated": true,
+   "nearest_substitutions": 0,
+   "stale_spans": 0
+  },
+  "traces": {
+   "base_run": "d78af0cfe98b",
+   "cand_run": "736fe786891f",
+   "base_traces": 159,
+   "cand_traces": 159,
+   "store": null
+  },
+  "judge": {
+   "fingerprint": "ca5277d9d59e",
+   "type": "python",
+   "model": "calibragate.demo.agent:grade",
+   "calibration": "current",
+   "kappa": 0.812274368231047,
+   "sensitivity": 0.9574468085106383,
+   "specificity": 1.0,
+   "probes": "ran",
+   "transfer_audited": null
+  },
+  "labels": {
+   "base": 29,
+   "cand": 24,
+   "total": 105,
+   "unsure": {
+    "base": 0,
+    "cand": 0
+   },
+   "skipped": {
+    "base": 0,
+    "cand": 0
+   },
+   "batch_digest": null
+  },
+  "contract": {
+   "present": true,
+   "new_error_cases": 8
+  },
+  "attribution": {
+   "site": "invoke_workflow:case/invoke_agent:support/invoke_agent:retriever/chat:rewrite_query",
+   "share": 0.625
+  },
+  "controls": null,
+  "agent_queries": null,
+  "adequacy": {
+   "next_action": null,
+   "needed_cases": null
+  },
+  "case_status": {
+   "flaky": 17,
+   "same_pass": 26,
+   "regressed": 8,
+   "same_fail": 1,
+   "improved": 1
+  }
+ },
+ "reproducibility": {
+  "tool": "calibragate 0.3.0",
+  "python": "3.12.6",
+  "platform": "win32",
+  "base_run_id": "d78af0cfe98b",
+  "cand_run_id": "736fe786891f",
+  "grader_fingerprint": "ca5277d9d59e",
+  "protocol_digest": "sha256:78845bb5df815be262358773f7910aaf64c89cc2cb967de8de58bcbc5094e34c",
+  "command": null
+ },
+ "oversight": {},
+ "compliance_refs": [
+  {
+   "framework": "EU AI Act",
+   "clause": "Art. 9(8)",
+   "evidence": "testing against prior defined metrics and probabilistic thresholds, before release",
+   "fields": [
+    "protocol",
+    "decision_rule",
+    "estimate",
+    "verdict"
+   ]
+  },
+  {
+   "framework": "EU AI Act",
+   "clause": "Art. 12",
+   "evidence": "automatic recording of events over the system's lifetime (logs)",
+   "fields": [
+    "integrity.previous_record_digest",
+    "id",
+    "created_at"
+   ]
+  },
+  {
+   "framework": "EU AI Act",
+   "clause": "Art. 14",
+   "evidence": "human oversight: people can override and their decisions are recorded",
+   "fields": [
+    "oversight",
+    "evidence.labels"
+   ]
+  },
+  {
+   "framework": "EU AI Act",
+   "clause": "Art. 15(1)",
+   "evidence": "declared levels of accuracy, with their uncertainty",
+   "fields": [
+    "estimate.ci",
+    "estimate.coverage_receipt"
+   ]
+  },
+  {
+   "framework": "ISO/IEC 42001",
+   "clause": "A.6.2.4",
+   "evidence": "AI system verification and validation",
+   "fields": [
+    "estimate",
+    "verdict",
+    "evidence.judge"
+   ]
+  },
+  {
+   "framework": "ISO/IEC 42001",
+   "clause": "A.6.2.5",
+   "evidence": "AI system deployment: changes approved and recorded",
+   "fields": [
+    "protocol",
+    "oversight"
+   ]
+  },
+  {
+   "framework": "ISO/IEC 42001",
+   "clause": "A.6.2.6",
+   "evidence": "operation and monitoring",
+   "fields": [
+    "evidence.controls",
+    "evidence.judge.drift"
+   ]
+  },
+  {
+   "framework": "ISO/IEC 42001",
+   "clause": "A.6.2.8",
+   "evidence": "event logs of the AI system",
+   "fields": [
+    "integrity",
+    "id"
+   ]
+  },
+  {
+   "framework": "ISO/IEC 42001",
+   "clause": "A.9.3",
+   "evidence": "objectives for responsible use: measured against declared tolerances",
+   "fields": [
+    "decision_rule.tolerance",
+    "secondary_endpoints"
+   ]
+  },
+  {
+   "framework": "NIST AI RMF 1.0",
+   "clause": "MEASURE 2.1",
+   "evidence": "test sets, metrics and details about the tools used are documented",
+   "fields": [
+    "estimand",
+    "reproducibility"
+   ]
+  },
+  {
+   "framework": "NIST AI RMF 1.0",
+   "clause": "MEASURE 2.5",
+   "evidence": "validity and reliability demonstrated, with limitations",
+   "fields": [
+    "estimate.coverage_receipt",
+    "evidence.completeness"
+   ]
+  },
+  {
+   "framework": "NIST AI RMF 1.0",
+   "clause": "MEASURE 4.2",
+   "evidence": "measurement results are validated by humans",
+   "fields": [
+    "evidence.labels"
+   ]
+  },
+  {
+   "framework": "NIST AI RMF 1.0",
+   "clause": "MANAGE 4.1",
+   "evidence": "post-deployment monitoring and change management",
+   "fields": [
+    "evidence.controls",
+    "protocol"
+   ]
+  },
+  {
+   "framework": "SOC 2 (2017 TSC)",
+   "clause": "CC8.1",
+   "evidence": "changes are authorised, tested and approved before release",
+   "fields": [
+    "verdict",
+    "protocol",
+    "oversight"
+   ]
+  },
+  {
+   "framework": "SOC 2 (2017 TSC)",
+   "clause": "CC7.2",
+   "evidence": "anomalies are monitored and evaluated",
+   "fields": [
+    "evidence.controls"
+   ]
+  }
+ ],
+ "integrity": {
+  "canonicalization": "RFC 8785 (JCS)",
+  "algorithm": "sha256",
+  "previous_record_digest": "sha256:7bf3018b67be9badb0ca0cd69ed067edfabe8c3159f9819e89b1ca2aa89f9aa2",
+  "digest": "sha256:0f62099c74555e49fe7cce4eab19ce697c4a34383c3ac74a7f7849f418f95717",
+  "signatures": []
+ }
+}

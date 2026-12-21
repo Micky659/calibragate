@@ -29,7 +29,7 @@ from .stats import inclusion_probabilities
 @dataclass
 class Label:
     key: str
-    human: int | None  # 1 pass, 0 fail, None "?" (unsure: counted at its worst case for the change)
+    human: int | None  # 1 pass, 0 fail, None: an interval label (y somewhere in [0, 1]), see `status`
     case_id: str = ""
     repeat: int = 0
     run_id: str = ""
@@ -40,6 +40,15 @@ class Label:
     note: str = ""
     by: str = ""
     ts: float = 0.0
+    # labelled | unsure ("?": the annotator could not decide) | skipped (drawn by the sampler, never labelled).
+    # Unsure and skipped items are both interval labels: the PASS test imputes them at the worst case for the change
+    # (pass before, fail after) and the REGRESSION test at the reverse, so neither can manufacture a verdict.
+    status: str = "labelled"
+    seed: int | None = None
+
+    @property
+    def interval(self) -> bool:
+        return self.human is None
 
 
 def load_labels(path: str | Path | None) -> list[Label]:
@@ -49,9 +58,18 @@ def load_labels(path: str | Path | None) -> list[Label]:
         return []
     latest: dict[tuple[str, str, str, int], Label] = {}
     for d in iter_jsonl(path):
-        if d.get("human") in (0, 1) or (d.get("human") is None and d.get("unsure")):
+        drawn = d.get("status") == "drawn"
+        if d.get("human") in (0, 1) or (d.get("human") is None and (d.get("unsure") or drawn)):
             lab = Label(**{k: v for k, v in d.items() if k in Label.__dataclass_fields__})
+            if lab.human in (0, 1):
+                lab.status = "labelled"
+            elif drawn:
+                lab.status = "skipped"
+            else:
+                lab.status = "unsure"
             ident = (lab.key, lab.run_id, lab.case_id, lab.repeat) if lab.run_id else (lab.key, "", "", 0)
+            if drawn and ident in latest:  # a draw never overrides an answer given for it
+                continue
             latest.pop(ident, None)
             latest[ident] = lab
     return list(latest.values())
@@ -63,7 +81,7 @@ def append_labels(path: str | Path, labels: list[Label]) -> None:
     with path.open("a", encoding="utf-8", newline="\n") as f:
         for lab in labels:
             row = asdict(lab)
-            if lab.human is None:
+            if lab.human is None and lab.status != "drawn":
                 row["unsure"] = True
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -100,6 +118,34 @@ def sample_items(base: RunSet, cand: RunSet, verdicts: dict[str, Any], budget: i
     return queue
 
 
+def record_draws(queue: list[dict[str, Any]], out_path: str | Path, seed: int = 0, by: str = "") -> int:
+    """Write every drawn item before anyone labels it. An item that is drawn and then left unlabelled stays in the
+    file as `skipped` and is counted as an interval label, so quitting early cannot bias the estimate."""
+    have = {(lab.key, lab.run_id, lab.case_id, lab.repeat) for lab in load_labels(out_path) if lab.run_id}
+    rows = []
+    for item in queue:
+        t: Trace = item["trace"]
+        if (t.item_key, item["run_id"], t.case_id, t.repeat) in have:
+            continue
+        rows.append(Label(key=t.item_key, human=None, case_id=t.case_id, repeat=t.repeat, run_id=item["run_id"],
+                          pi=item["pi"], input=t.input, output=t.output_text, expected=t.expected, by=by,
+                          ts=time.time(), status="drawn", seed=seed))
+    append_labels(out_path, rows)
+    return len(rows)
+
+
+def trajectory(t: Trace, limit: int = 12) -> list[str]:
+    """The agent's tool calls, one line each, for the labeller. Nothing in it names the version."""
+    out = []
+    for s in t.tool_calls()[:limit]:
+        args = s.input if isinstance(s.input, (dict, list)) else str(s.input)
+        res = str(s.output)
+        out.append(f"{s.label}({json.dumps(args, ensure_ascii=False, default=str)[:120]}) → {res[:120]}")
+    if len(t.tool_calls()) > limit:
+        out.append(f"… {len(t.tool_calls()) - limit} more")
+    return out
+
+
 def label_interactively(queue: list[dict[str, Any]], out_path: str | Path, show_judge: bool = False,
                         verdicts: dict[str, Any] | None = None, by: str = "") -> int:
     """Blind labelling in the terminal: the version and (by default) the grader's verdict are hidden.
@@ -119,6 +165,10 @@ def label_interactively(queue: list[dict[str, Any]], out_path: str | Path, show_
         console.print(Panel(escape(str(t.input)), title="task", border_style="cyan"))
         if t.expected is not None:
             console.print(Panel(escape(str(t.expected)), title="reference", border_style="blue"))
+        steps = trajectory(t)
+        if steps:
+            console.print(Panel(escape("\n".join(steps)), title=f"tool calls ({len(t.tool_calls())})",
+                                border_style="dim"))
         console.print(Panel(escape(t.output_text or f"(no output) {t.error or ''}"), title="agent response",
                             border_style="white"))
         if show_judge and verdicts:
@@ -132,14 +182,15 @@ def label_interactively(queue: list[dict[str, Any]], out_path: str | Path, show_
         human = None if choice == "?" else 1 if choice == "p" else 0
         append_labels(out_path, [Label(key=t.item_key, human=human, case_id=t.case_id,
                                        repeat=t.repeat, run_id=item["run_id"], pi=item["pi"], input=t.input,
-                                       output=t.output_text, expected=t.expected, note=note, by=by, ts=time.time())])
+                                       output=t.output_text, expected=t.expected, note=note, by=by, ts=time.time(),
+                                       status="unsure" if human is None else "labelled")])
         done += 1
     return done
 
 
 def pending(queue: list[dict[str, Any]], labels: list[Label]) -> list[dict[str, Any]]:
     """Queue items not labelled yet, so `label` can be resumed after quitting."""
-    have = {(lab.key, lab.run_id, lab.case_id, lab.repeat) for lab in labels if lab.run_id}
+    have = {(lab.key, lab.run_id, lab.case_id, lab.repeat) for lab in labels if lab.run_id and lab.status != "skipped"}
     return [q for q in queue if (q["trace"].item_key, q["run_id"], q["trace"].case_id, q["trace"].repeat) not in have]
 
 
@@ -155,12 +206,12 @@ def export_csv(queue: list[dict[str, Any]], path: str | Path) -> None:
     hash such as 12e45678 into a number; the JSON columns keep structured inputs exact for the round trip."""
     with open(path, "w", newline="", encoding="utf-8-sig") as f:  # BOM: Excel opens UTF-8 correctly
         w = csv.writer(f)
-        w.writerow(["item", "case_id", "input", "reference", "response", CSV_HUMAN, "note",
+        w.writerow(["item", "case_id", "input", "reference", "response", "tool_calls", CSV_HUMAN, "note",
                     "key", "run_id", "pi", "repeat", "input_json", "expected_json"])
         for i, item in enumerate(queue, 1):
             t: Trace = item["trace"]
             w.writerow([i, t.case_id, _cell(t.input), "" if t.expected is None else _cell(t.expected),
-                        t.output_text or f"(no output) {t.error or ''}", "", "",
+                        t.output_text or f"(no output) {t.error or ''}", "\n".join(trajectory(t)), "", "",
                         f"k:{t.item_key}", f"r:{item['run_id']}", f"{item['pi']:.9f}", t.repeat,
                         json.dumps(t.input, ensure_ascii=False), json.dumps(t.expected, ensure_ascii=False)])
 
@@ -185,7 +236,7 @@ def import_csv(path: str | Path, out_path: str | Path, by: str = "") -> int:
             if value not in ("1", "0", "pass", "fail", "p", "f", "?"):
                 continue
             human = None if value == "?" else 1 if value in ("1", "pass", "p") else 0
-            labels.append(Label(key=_plain(row, "key", "k:"), human=human,
+            labels.append(Label(status="unsure" if human is None else "labelled", key=_plain(row, "key", "k:"), human=human,
                                 case_id=row.get("case_id", ""), repeat=int(row.get("repeat") or 0),
                                 run_id=_plain(row, "run_id", "r:"), pi=float(row["pi"]) if row.get("pi") else None,
                                 input=_loads(row, "input_json", row.get("input")),

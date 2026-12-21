@@ -9,34 +9,73 @@ a verdict.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
+
+from ..looks import state_marker
 
 MARKER = "<!-- calibragate:report -->"
 ICON = {"PASS": "🟢", "REGRESSION": "🔴", "NOT_ENOUGH_EVIDENCE": "🟡", "INCONCLUSIVE": "🟡", "JUDGE_UNTRUSTED": "🟠",
-        "CONTRACT_VIOLATION": "🔴", "PROTOCOL_CHANGE": "🔵", "ADVISORY": "⚪"}
+        "CONTRACT_VIOLATION": "🔴", "PROTOCOL_CHANGE": "🔵", "ADVISORY": "⚪", "ENVIRONMENT_DRIFT": "🟣"}
 TITLE = {"PASS": "Safe to merge", "REGRESSION": "Worse than main", "NOT_ENOUGH_EVIDENCE": "Not enough evidence yet",
          "INCONCLUSIVE": "Not enough evidence yet", "JUDGE_UNTRUSTED": "Grader not trusted",
          "CONTRACT_VIOLATION": "Breaks a rule it used to follow", "PROTOCOL_CHANGE": "Changes its own grading",
-         "ADVISORY": "Looks fine (advisory)"}
+         "ADVISORY": "Looks fine, unchecked (advisory)", "ENVIRONMENT_DRIFT": "The model behind the agent changed"}
 METHOD = {"ppi": "corrected with human labels drawn from both runs", "rg": "corrected with a shared calibration set",
           "raw": "AI grader only, not checked by a human"}
+# Exactly one next step per outcome (rule 3). Commands a maintainer can type in the PR thread come after it.
 WHAT_NOW = {
     "PASS": "Nothing to do.",
-    "REGRESSION": "Fix the change, or if the drop is intended, raise the tolerance in a separate PR that a code owner "
+    "REGRESSION": "Fix the change. If the drop is intended, raise the tolerance in a separate PR that a code owner "
                   "approves.",
-    "NOT_ENOUGH_EVIDENCE": "Add the evidence below and push again. Re-running the same job will not help: the "
-                           "recording replays identically.",
-    "JUDGE_UNTRUSTED": "Grade a few answers yourself (`calibragate label BASE PR`) or fix the grader, then push again.",
+    "NOT_ENOUGH_EVIDENCE": "{cheapest}. Re-running the same job will not help: the recording replays identically.",
+    "JUDGE_UNTRUSTED": "Grade a few answers yourself (`calibragate label BASE PR`, about 10 minutes), then push again.",
     "CONTRACT_VIOLATION": "Look at the broken rule below: either the agent regressed, or the rule needs a reviewed "
                           "update (`calibragate mine`) in its own PR.",
-    "PROTOCOL_CHANGE": "Split the change to `evals/` into its own PR for a code owner to approve. Until then this PR "
-                       "is graded under main's rules (shown below).",
-    "ADVISORY": "Optional: `calibragate label BASE PR` (about 10 minutes) turns this into a certified verdict.",
+    "PROTOCOL_CHANGE": "Move the change to the grading rules into its own PR for a code owner to approve.",
+    "ADVISORY": "Grade a few answers (`calibragate label BASE PR`, about 10 minutes) to turn this into a certified "
+                "verdict.",
+    "ENVIRONMENT_DRIFT": "Re-record main's baseline (`calibragate x record`) so both runs use the same model build.",
 }
+COMMANDS = {
+    "REGRESSION": ['`/cg accept "reason"`: a maintainer who is not the author can accept the drop; it is recorded'],
+    "NOT_ENOUGH_EVIDENCE": ["`/cg more`: CI collects the cheapest extra evidence within the budget",
+                            "`/cg grade 1p 2f 3?`: grade the items CalibraGate drew, right in this thread",
+                            '`/cg accept "reason"`: a maintainer who is not the author can merge anyway; it is recorded'],
+    "CONTRACT_VIOLATION": ['`/cg accept "reason"`: a maintainer who is not the author can accept the new behaviour'],
+    "PROTOCOL_CHANGE": ["`/cg approve-protocol`: a code owner approves the new rules; this PR is then graded under them"],
+    "ADVISORY": ["`/cg grade 1p 2f 3?`: grade the drawn items right in this thread"],
+    "JUDGE_UNTRUSTED": ["`/cg grade 1p 2f 3?`: grade the drawn items right in this thread"],
+}
+NO_CHANGE = "⚪ no real change"
 
+
+
+def _display_path(p: Any) -> str:
+    """A rules path as a reader of the PR comment knows it: relative to the repo, never a local absolute path."""
+    if not p:
+        return "?"
+    path = Path(str(p))
+    if not path.is_absolute():
+        return path.as_posix()
+    try:
+        return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        parts = path.parts
+        for anchor in ("evals", ".github"):
+            if anchor in parts:
+                return Path(*parts[parts.index(anchor):]).as_posix()
+        return path.name
 
 def _p(x: float | None, d: int = 1) -> str:
     return "–" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{100 * x:.{d}f}%"
+
+
+def _n100(x: float | None) -> str:
+    """0.962 -> '96 out of 100'."""
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return "–"
+    return f"{round(100 * x):.0f} out of 100"
 
 
 def _pts(x: float | None) -> str:
@@ -45,18 +84,55 @@ def _pts(x: float | None) -> str:
     return f"{'+' if x >= 0 else '−'}{abs(100 * x):.1f} pts"
 
 
-def _rel(a: float, b: float) -> str:
+def _rel(a: float, b: float, quiet: float = 0.03) -> str:
+    """Relative change, or '⚪ no real change' when it is within ±3% (no interval for operational metrics)."""
     if not a:
         return "–"
     r = (b - a) / a
+    if abs(r) < quiet:
+        return NO_CHANGE
     return f"{'+' if r >= 0 else '−'}{abs(100 * r):.0f}%"
+
+
+def _delta_cell(d: dict[str, Any]) -> str:
+    """A pass-rate change: '⚪ no real change' when the interval spans zero and the estimate is under 1 point."""
+    lo, hi, est = d.get("lo"), d.get("hi"), d.get("estimate")
+    if lo is not None and hi is not None and lo <= 0 <= hi and abs(est or 0) < 0.01:
+        return NO_CHANGE
+    return f"**{_pts(est)}**"
 
 
 def _short(site: str | None) -> str:
     if not site:
         return "–"
-    segs = [s.split(":", 1)[-1].split("#")[0] for s in site.split("/") if not s.startswith("invoke_workflow:case")]
-    return " › ".join(segs[-2:])
+    from ..blame import short_site
+
+    return short_site(site)
+
+
+def _scope(r: dict[str, Any]) -> str:
+    """Rule 4, first non-removable phrase: what the verdict is about."""
+    n = r["cases_paired"]
+    return f"for these {n} cases" if r.get("estimand") == "suite" else f"for cases like these {n}"
+
+
+def _cause(r: dict[str, Any]) -> str | None:
+    """Rule 3: where it broke, as `file:line` when the recording knows the calling frame."""
+    blame = r.get("blame") or {}
+    sites = blame.get("sites") or []
+    if not sites:
+        return blame.get("headline")
+    top = sites[0]
+    where = top.get("code_location") or top.get("where")
+    step = _short(top.get("site"))
+    share = top.get("share")
+    lead = f"{share:.0%} of regressions trace to " if isinstance(share, (int, float)) else ""
+    return f"{lead}**{step}**" + (f" at `{where}`" if where else "") + \
+        (f" ({blame['method']})" if blame.get("method") == "first-divergence" else "")
+
+
+def _cell(x: Any) -> str:
+    return str(x).replace("\r", " ").replace("\n", " ").replace("<", "&lt;").strip()
 
 
 def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
@@ -66,29 +142,68 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
                              "plain_language": dec.get("reason", ""), "next_action": None, "certifying": False}
     level = round(100 * (1 - 2 * r.get("alpha", 0.025)))
     badge = "blocks merge" if o["blocking"] else "does not block"
-    lines = [MARKER, f"## {ICON.get(v, '')} {TITLE.get(v, v)} · `{v}` · {badge}", "", f"**{o['plain_language']}**", ""]
-    what = "True pass rate" if r["method"] != "raw" else "AI-grader pass rate"
-    lines.append(f"{what} **{_p(e['base']['estimate'])} → {_p(e['cand']['estimate'])}** "
-                 f"({_pts(e['delta']['estimate'])}; {level}% CI {_pts(e['delta']['lo'])} to {_pts(e['delta']['hi'])}). "
-                 f"You allow a drop of {100 * r['margin']:.0f} pts. _{METHOD.get(r['method'], r['method'])}; "
-                 f"{r['cases_paired']} cases × {r['cand']['repeats']} runs._")
+    calibrated = r["method"] != "raw"
+    head = MARKER + (" " + state_marker(r["looks_state"]) if r.get("looks_state") else "")
+    lines = [head, f"## {ICON.get(v, '')} {TITLE.get(v, v)} · `{v}` · {badge}", ""]
+    # rule 1: the decision in words. Rule 4: scope, and calibration status when unchecked, can't be removed.
+    status = "" if calibrated else " The AI grader has not been checked by a human."
+    lines += [f"**{o['plain_language']}** This verdict holds {_scope(r)}.{status}", ""]
+    # rule 2: "N out of 100" and the worst case
+    what = "pass" if calibrated else "pass by the AI grader's judgement"
+    worst = e["delta"]["lo"]
+    worst_txt = (f"In the worst case ({level}% confidence) the PR loses {abs(100 * worst):.0f} of every 100 answers "
+                 "that pass on main." if worst < 0 else
+                 f"Even in the worst case ({level}% confidence) the PR is no worse than main.")
+    lines.append(f"About **{_n100(e['cand']['estimate'])}** answers {what} with this PR, against "
+                 f"{_n100(e['base']['estimate'])} on main. {worst_txt} You allow a drop of "
+                 f"{100 * r['margin']:.0f} in 100.")
     if o["reasons"]:
-        lines += ["", "**Why**"] + [f"- {x}" for x in o["reasons"]]
+        lines += ["", "**Why**"] + [f"- {x}" for x in o["reasons"][:6]]
+    cause = _cause(r) if v in ("REGRESSION", "CONTRACT_VIOLATION", "NOT_ENOUGH_EVIDENCE") else None
+    if cause and (r.get("case_status") or {}).get("regressed", 0):
+        lines += ["", f"**Where it broke:** {cause}"]
     na = o.get("next_action")
-    lines += ["", f"**What now:** {WHAT_NOW.get(v, '')}"]
-    if na:
-        lines.append(f"**Cheapest next step:** {na['plain']}.")
-    blame = r.get("blame")
-    if blame and blame.get("headline"):
-        lines += ["", f"**Where it broke:** {blame['headline']}"]
+    step = WHAT_NOW.get(v, "")
+    if "{cheapest}" in step:
+        step = step.format(cheapest=(f"Cheapest way to settle it: {na['plain']}" if na else "Add evidence"))
+    lines += ["", f"**Next step:** {step}"]
+    cmds = COMMANDS.get(v)
+    if cmds and o["blocking"] or v in ("ADVISORY",):
+        lines += [""] + [f"- {c}" for c in (cmds or [])]
+    if r.get("accepted"):
+        a = r["accepted"]
+        lines += ["", f"> ✋ **Accepted by @{a['by']}** for this exact evidence: \"{a['reason']}\". Recorded as an "
+                      "oversight override, not a pass; a new push needs a new acceptance."]
+    if r.get("protocol_approved"):
+        a = r["protocol_approved"]
+        lines += ["", f"> 🔏 The new grading rules were approved by @{a['by']} (code owner); graded under them."]
+    drawn = r.get("thread_draw") or []
+    if drawn:
+        graded = {int(g["n"]) for g in ((r.get("looks_state") or {}).get("labels") or [])}
+        todo = [d for d in drawn if d["n"] not in graded]
+        if todo and "input" in todo[0]:
+            lines += ["", f"<details><summary>Grade {len(todo)} answer(s) here to calibrate the AI grader "
+                          "(reply <code>/cg grade 1p 2f 3?</code>)</summary>", "",
+                      "Blind: you don't see which version wrote an answer or what the AI grader said. "
+                      "p = correct, f = wrong, ? = unsure. You can't grade your own PR.", ""]
+            for d in todo:
+                exp = f"<br>**Must:** {_cell(d['expected'])}" if d.get("expected") else ""
+                lines.append(f"**{d['n']}.** {_cell(d['input'])}{exp}<br>**Answer:** {_cell(d['output'])}")
+                lines.append("")
+            lines += ["</details>"]
+    q = r.get("agent_queries")
+    if q and int(q) >= 10:
+        lines += ["", f"> ⚠️ A coding agent asked CalibraGate for a verdict {q} times on this branch. Repeated "
+                      "asking is counted: each new look gets a smaller error budget."]
     b, c = m["base"], m["cand"]
     ests = r["estimates"]
     rows = [f"| AI-grader pass rate | {_p(ests['raw_base']['estimate'])} | {_p(ests['raw_cand']['estimate'])} | "
-            f"{_pts(ests['raw_delta']['estimate'])} |"]
-    if r["method"] != "raw":
+            f"{_delta_cell(ests['raw_delta'])} |"]
+    if calibrated:
         rows.insert(0, f"| **True pass rate** | {_p(e['base']['estimate'])} | {_p(e['cand']['estimate'])} | "
-                       f"**{_pts(e['delta']['estimate'])}** |")
-    lines += ["", f"| | `{r['base']['label']}` | `{r['cand']['label']}` | change |", "|---|---:|---:|---:|", *rows,
+                       f"{_delta_cell(e['delta'])} |")
+    lines += ["", f"| | `{r['base']['label']}` (main) | `{r['cand']['label']}` (PR) | change |", "|---|---:|---:|---:|",
+              *rows,
               f"| Tokens per run | {b['tokens_mean']:,.0f} | {c['tokens_mean']:,.0f} | {_rel(b['tokens_mean'], c['tokens_mean'])} |",
               f"| Cost per 1k runs | ${1000 * b['cost_mean']:,.2f} | ${1000 * c['cost_mean']:,.2f} | "
               f"{_rel(b['cost_mean'], c['cost_mean'])} |",
@@ -107,19 +222,39 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
 
     details = ["**How this was decided**", "",
                f"- Question: {'the change on these cases' if r.get('estimand') == 'suite' else 'the change on cases like these'} "
-               f"({r.get('estimand', 'population')} estimand), paired by case.",
-               f"- Rule: PASS if the lower {level}% bound ≥ −{100 * r['margin']:.0f} pts; REGRESSION if the upper bound < 0; "
+               f"({r.get('estimand', 'population')} estimand), paired by case; {r['cases_paired']} cases × "
+               f"{r['cand']['repeats']} runs.",
+               f"- Interval: {_pts(e['delta']['lo'])} to {_pts(e['delta']['hi'])} ({level}% confidence), "
+               f"{METHOD.get(r['method'], r['method'])}.",
+               f"- Rule: PASS if the lower bound ≥ −{100 * r['margin']:.0f} pts; REGRESSION if the upper bound < 0; "
                f"otherwise not enough evidence. Statistical verdict: **{dec['verdict']}** ({dec['reason']}).",
                f"- Estimator: {r['method_reason']}."]
+    if not calibrated:
+        sb = r.get("sensitivity_bound") or {}
+        if sb:
+            details.append(f"- Without labels, a drop only blocks if it survives a grader that is "
+                           f"{100 * sb.get('eps', 0.15):.0f}% wrong in each direction: true change between "
+                           f"{_pts(sb.get('lo'))} and {_pts(sb.get('hi'))}.")
+        details.append("- High agreement between a grader and humans elsewhere (even κ ≈ 0.95) does not remove the "
+                       "need for labels here: a grader can still err differently on the two versions.")
     rc = r.get("receipt") or {}
     if rc.get("plain"):
         details.append(f"- Coverage receipt: {rc['plain']}; assumes {rc.get('assumes')}.")
+    lab = (r.get("judge") or {}).get("labels") or {}
+    eff = lab.get("interval_effect") or {}
+    if eff:
+        details.append(f"- Open labels: {sum((eff.get('unsure') or {}).values())} unsure and "
+                       f"{sum((eff.get('skipped') or {}).values())} skipped item(s) count at their worst case for "
+                       f"each test, widening the interval by {100 * eff.get('widening', 0):.1f} pts.")
     proto = r.get("protocol") or {}
     if proto:
-        details.append(f"- Rules: `{proto.get('source')}` read from {proto.get('read_from')} (profile "
-                       f"`{r.get('profile')}`, digest `{(proto.get('digest') or '')[7:19]}`)"
-                       + (f"; look {r['look']} at this change, α {100 * r['alpha']:.2f}%" if r.get("look", 1) > 1 else "")
-                       + ".")
+        details.append(f"- Rules: `{_display_path(proto.get('source'))}` read from {proto.get('read_from')} (profile "
+                       f"`{r.get('profile')}`, digest `{(proto.get('digest') or '')[7:19]}`); look {r.get('look', 1)} "
+                       f"at this evidence, α {100 * r['alpha']:.2f}%. Re-running the same evidence is the same look.")
+    ri = r.get("replay_integrity") or {}
+    if ri.get("nearest_substitutions") or ri.get("stale_spans"):
+        details.append(f"- Replay: {ri.get('nearest_substitutions', 0)} substituted tool call(s), "
+                       f"{ri.get('stale_spans', 0)} stale span(s).")
     checks = r["judge"]["checks"]
     if checks:
         details += ["", "**Grader health**", ""] + [f"- `{x['id']}` ({x['status']}): {x['message']}" for x in checks]
@@ -140,7 +275,8 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
         for x in regressed:
             inp = x["input"].replace("|", "\\|").replace("\n", " ")[:90]
             details.append(f"| `{x['case_id']}` | {inp} | `{_short(x['first_divergence'])}` |")
-    lines += ["", "<details><summary>Details: method, grader health, cases</summary>", "", *details, "", "</details>"]
+    lines += ["", "<details><summary>Can I trust this? Method, grader health, cases</summary>", "", *details, "",
+              "</details>"]
     if report_url:
         lines += ["", f"[Open the interactive report]({report_url})"]
     gid = (r.get("gvr") or {}).get("id")
@@ -151,12 +287,18 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
 
 def render_stale(report: dict[str, Any], cassette: str, fix: str | None = None, run_url: str | None = None) -> str:
     """The recording no longer matches the code: no quality verdict is possible."""
+    first = (report.get("stale") or [{}])[0]
+    where = first.get("code_location") or (f"case `{first.get('case_id')}`" if first.get("case_id") else None)
     lines = [MARKER, "## ⛔ Recording is out of date · `STALE` · blocks merge", "",
-             f"**This PR changes what the agent sends to the model, but `{cassette}` was not re-recorded, so it is no "
-             "longer evidence for this code. The quality gate did not run.**", "", "```"]
+             f"**No verdict: this PR changes what the agent sends to the model, but `{cassette}` was not "
+             "re-recorded, so it is not evidence for this code.** Nothing was graded "
+             f"for these {report.get('traces', 0)} recorded runs.", ""]
+    if where:
+        lines += [f"**Where it changed:** {where}", ""]
+    lines.append("```")
     for s in report.get("stale", [])[:6]:
         lines.append(f"{s['case_id']}#{s['repeat']}: {s['error'][:200]}")
-    lines += ["```", "", f"**What now:** {fix or 're-record with `calibragate record` and commit the cassette.'}"]
+    lines += ["```", "", f"**Next step:** {fix or 're-record with `calibragate x record` and commit the cassette.'}"]
     if run_url:
         lines += ["", f"[CI run]({run_url})"]
     return "\n".join(lines) + "\n"
@@ -164,9 +306,48 @@ def render_stale(report: dict[str, Any], cassette: str, fix: str | None = None, 
 
 def render_error(message: str, run_url: str | None = None, exit_code: int | None = None) -> str:
     """The gate could not run. Never a verdict, and never silently green."""
-    lines = [MARKER, f"## ⚠️ CalibraGate could not run · `ERROR`{f' (exit {exit_code})' if exit_code else ''}", "",
-             "**This is not a verdict: nothing was graded.** Fix the problem below and push again.", "", "```",
-             message.strip()[-3000:], "```"]
+    lines = [MARKER, f"## ⚠️ CalibraGate could not run · `ERROR`{f' (exit {exit_code})' if exit_code else ''} · blocks merge",
+             "", "**No verdict: nothing was graded, so this PR is neither safe nor unsafe yet.**", "", "```",
+             message.strip()[-3000:], "```", "", "**Next step:** fix the problem above and push again."]
     if run_url:
         lines += ["", f"[CI run]({run_url})"]
+    return "\n".join(lines) + "\n"
+
+
+def render_certificate(r: dict[str, Any], record: dict[str, Any], models: Any = None,
+                       estimate: dict[str, Any] | None = None) -> str:
+    """The Migration Certificate: what switching the agent's model does, decided from two live, interleaved arms."""
+    e = r["estimate"]
+    level = round(100 * (1 - 2 * r.get("alpha", 0.025)))
+    cur, new = (models or (r["base"]["label"], r["cand"]["label"]))[:2]
+    verdict = r["verdict"]
+    lines = [f"# Migration Certificate: {cur} → {new}", "",
+             f"**Verdict: {verdict}** ({TITLE.get(verdict, verdict)}). {(r.get('outcome') or {}).get('plain_language', '')}",
+             "", f"About **{_n100(e['cand']['estimate'])}** answers pass with {new}, against "
+             f"{_n100(e['base']['estimate'])} with {cur}, for cases like these {r['cases_paired']} "
+             f"(population estimand). {level}% interval for the change: {_pts(e['delta']['lo'])} to "
+             f"{_pts(e['delta']['hi'])}; tolerance {100 * r['margin']:.0f} points.", "",
+             "| | current | new | change |", "|---|---:|---:|---:|"]
+    m = r["metrics"]
+    lines += [f"| Pass rate | {_p(e['base']['estimate'])} | {_p(e['cand']['estimate'])} | {_pts(e['delta']['estimate'])} |",
+              f"| Tokens per run | {m['base']['tokens_mean']:,.0f} | {m['cand']['tokens_mean']:,.0f} | "
+              f"{_rel(m['base']['tokens_mean'], m['cand']['tokens_mean'])} |",
+              f"| Cost per 1k runs | ${1000 * m['base']['cost_mean']:,.2f} | ${1000 * m['cand']['cost_mean']:,.2f} | "
+              f"{_rel(m['base']['cost_mean'], m['cand']['cost_mean'])} |",
+              f"| Latency p95 | {m['base']['latency_p95']:,.0f} ms | {m['cand']['latency_p95']:,.0f} ms | "
+              f"{_rel(m['base']['latency_p95'], m['cand']['latency_p95'])} |", "",
+              "## How it was decided", "",
+              "- Both models answered every case live, interleaved case by case and repeat by repeat, so provider "
+              "drift and time of day hit both arms alike (a concurrent control). Nothing was replayed.",
+              f"- {METHOD.get(r['method'], r['method'])}; {r['method_reason']}.",
+              "- Secondary endpoints (cost, latency, tokens) are reported, not part of the decision unless the "
+              "protocol lists them under `secondary`."]
+    if estimate and estimate.get("total_usd") is not None:
+        lines.append(f"- Estimated spend before the run: ${estimate['total_usd']:,.2f} for "
+                     f"{estimate['runs_per_arm']} runs per arm.")
+    if r["method"] == "raw":
+        lines.append("- **The AI grader has not been checked by a human for this switch**; label a sample "
+                     "(`cg label migration/base.jsonl migration/cand.jsonl`) before relying on it.")
+    lines += ["", f"Record `{record.get('id')}` (digest `{(record.get('integrity') or {}).get('digest', '')[:19]}`), "
+                  f"calibragate {r['tool']['version']}."]
     return "\n".join(lines) + "\n"

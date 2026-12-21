@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.4.0
+
+Recordings without decorators, verdicts you can look at more than once, and a ledger an auditor can follow.
+
+**New**
+- Zero-decorator capture: `record` patches the OpenAI and Anthropic SDKs (sync, async, streaming) and
+  `httpx`/`requests` for configured model hosts; step attribution from OTel GenAI spans, then framework names, then
+  `file:line`. Request keys are JCS digests with volatile fields normalised; the serving fingerprint is recorded and a
+  mismatch counts as stale. Replay is a 1:1 multiset per repeat that goes live at the first divergence and reports
+  `replay_validity`.
+- Content-addressed recording store (`store`): orphan `calibragate/data` branch by default; folder, Actions artifact,
+  S3 and OCI backends; `store://<agent_fingerprint>` wherever a run file is accepted. Reads all three OTel GenAI
+  semconv generations and OpenInference; `lint --semconv` pins one.
+- `cg` command, `evals/gate.toml` everywhere (CLI, Action, pytest plugin), strict config validation with JSON
+  Schemas for the gate and grader configs.
+- `check --until decided`: group-sequential looks with exact boundaries (O'Brien–Fleming to pass, Pocock against
+  harm); betting confidence sequences for unbounded loops; Benjamini–Hochberg and gatekeeping for secondary metrics.
+- `judge-swap` (anchor audit with TOST on sensitivity, specificity and ΔJ), `drift` (experimental e-process),
+  `holdout` (experimental sealed split with a query budget), `conformance` (the statistical kill criteria).
+- Ledger: one ULID file per record, a hash chain per system, label batches chained before their verdict, signed
+  `protocol_change` and `oversight.override` events, Sigstore keyless signing (`--sign`, extra `sign`).
+- `control`: a live control arm when the baseline is old or serving changed; new outcome `ENVIRONMENT_DRIFT`, exit 7.
+- GVR v0 complete (`assurance_level`, `evidence.*`, `oversight`, `compliance_refs`); CLR v0 for labels (`clr`);
+  in-toto attestations (`attest`); a `calibragate.gate` OTel span with proposed `gen_ai.evaluation.ci.*` attributes;
+  `conformance-kit/`; `evidence-pack` with pointers to EU AI Act, ISO/IEC 42001, NIST AI RMF and SOC 2 clauses.
+- MCP server with six tools (`check_change`, `explain`, `what_would_decide`, `rerecord`, `request_labels`,
+  `status`); writes to the rules are refused as `PROTOCOL_CHANGE`; per-branch query counts reach the PR comment.
+- GateBench v1: mutation operators on real cassettes, nine gate rules, tracks a–f including model swap (replay vs
+  live); `scripts/gatebench_charts.py`.
+- `queue push/pull` for Langfuse and LangSmith annotation queues; `import-graded inspect|evalshift`.
+- `modelbot` and a scheduled workflow template; a nightly A/A and control-arm template; `badge`.
+- Six framework examples, Inspect / Langfuse / MLflow integrations, `GOVERNANCE.md`, `CONTRIBUTING.md`,
+  `server.json` for the MCP Registry, and an OpenAI Evals migration guide.
+
+**Fixed**
+- Skipped labels are kept apart from `?` and imputed at the worst case for the verdict being tested.
+- Profiles: `costly` grace period for advisory verdicts; `annoying` still blocks a grader-error REGRESSION;
+  `regulated` requires CODEOWNERS, signed records and the population estimand for releases.
+- Rich markup in error messages is escaped; a cp1252 console no longer crashes on non-ASCII help text.
+- Committed artifacts live under `evals/`, not the gitignored `.calibragate/`; a mined `contract.yaml` is found
+  automatically; degenerate mined budgets are skipped.
+- Sync `run_case` works inside a running event loop; JSON errors name the file; bad `module:function` specs exit
+  cleanly; every CLI argument has help text; mypy is clean (`py.typed`).
+
 ## 0.3.0
 
 The gate becomes an exam board: rules come from the base branch, every outcome has its own exit code, and every

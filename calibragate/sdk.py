@@ -157,6 +157,11 @@ class Session:
     _llm_index: dict[str, list[Span]] | None = None
     _llm_used: set[int] = field(default_factory=set)
     _addr_index: dict[str, Span] | None = None
+    # cut-point replay (zero-decorator capture): after the first request the recording lacks, everything runs live
+    live: bool = False
+    cut_points: list[str] = field(default_factory=list)
+    _cap_index: dict[str, list[Span]] | None = None
+    _cap_used: set[int] = field(default_factory=set)
 
     @property
     def rng(self) -> random.Random:
@@ -183,6 +188,27 @@ class Session:
                 if h:
                     self._llm_index.setdefault(str(h), []).append(s)
 
+    def take_capture(self, key: str) -> Span | None:
+        """The next unused recorded HTTP call with this request key: a multiset over this repeat's recording only,
+        so concurrent calls match in any order and one recorded draw is never served twice."""
+        if self._cap_index is None:
+            self._cap_index = {}
+            for s in (self.recorded.spans if self.recorded else []):
+                if "calibragate.response.chunks" in s.attributes or "calibragate.response.object" in s.attributes:
+                    self._cap_index.setdefault(str(s.attributes.get(REQUEST_HASH)), []).append(s)
+        for s in self._cap_index.get(key, []):
+            if id(s) not in self._cap_used:
+                self._cap_used.add(id(s))
+                return s
+        return None
+
+    def flip_live(self, where: str) -> None:
+        """First divergence: from here on this case runs live (model calls and tools)."""
+        if not self.live:
+            self.live = True
+            self.cut_points.append(where)
+            self.stats["cut_points"] += 1
+
     def recorded_at(self, address: str) -> Span | None:
         if self._addr_index is None:
             self._build_indexes()
@@ -192,6 +218,10 @@ class Session:
         if self._tool_index is None:
             self._build_indexes()
         assert self._tool_index is not None
+        if self.live and self.tool_miss == "live":  # after the cut point, tools run for real
+            self.stats["after_cut"] += 1
+            self.stats["after_cut_live"] += 1
+            return None, "miss"
         same = self.recorded_at(address)
         h = stable_hash(args)
         if same is not None and same.op == "execute_tool" and _args_hash(same) == h \
@@ -625,6 +655,12 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
             if hit:
                 span.attributes[REPLAY] = "patched"
                 return span, address, value, real_start, 0
+            if session.mode == "replay" and session.live and session.llm_miss == "live":
+                session.stats["after_cut"] += 1
+                session.stats["after_cut_live"] += 1
+                session.stats["llm_live"] += 1
+                span.attributes[REPLAY] = "live"
+                return span, address, _RUN, real_start, None
             if session.mode == "replay":
                 recorded = session.find_llm(request_hash)
                 old_code = recorded.attributes.get(CODE_HASH) if recorded is not None else None
@@ -654,6 +690,7 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
                         f"model request for step '{step_name}' is not in the cassette (prompt or inputs changed); "
                         "re-record with `calibragate record`"), real_start, 0
                 session.stats["llm_live"] += 1
+                session.flip_live(step_name)
                 span.attributes[REPLAY] = "live"
             return span, address, _RUN, real_start, None
 
@@ -679,7 +716,7 @@ def llm(fn: Callable | None = None, *, model: str = "", provider: str = "", step
                     parts.append({"type": "text", "content": text})
                 for call in value.get("tool_calls") or []:
                     if isinstance(call, dict):
-                        fn_ = call.get("function") if isinstance(call.get("function"), dict) else call
+                        fn_: dict[str, Any] = call["function"] if isinstance(call.get("function"), dict) else call
                         parts.append({"type": "tool_call", "id": call.get("id"), "name": fn_.get("name"),
                                       "arguments": fn_.get("arguments")})
                 span.attributes[OUTPUT_MESSAGES] = [{"role": "assistant", "parts": parts}]
@@ -828,25 +865,33 @@ def _running_loop() -> bool:
     return True
 
 
+def _run_coroutine(coro: Any) -> Any:
+    """Run a coroutine to completion from sync code. Inside a running event loop (Jupyter, an async test, an async
+    web handler) it runs on a worker thread with its own loop, in a copy of the current context, so the spans it
+    records still nest under this case."""
+    if not _running_loop():
+        return asyncio.run(coro)
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    ctx = contextvars.copy_context()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="calibragate-case") as pool:
+        return pool.submit(ctx.run, asyncio.run, coro).result()
+
+
 def run_case(agent_fn: Callable[[Any], Any], case: dict[str, Any], session: Session | None = None,
              repeat: int = 0) -> Trace:
-    """Run one test case under a session and return its trace. Exceptions become a failed trace.
-    Inside a running event loop (Jupyter, an async test) use `await arun_case(...)` for async agents."""
+    """Run one test case under a session and return its trace. Exceptions become a failed trace. Async agents
+    work from anywhere, including inside a running event loop (`await arun_case(...)` avoids the extra thread)."""
     session = session or Session()
-    if inspect.iscoroutinefunction(agent_fn) and _running_loop():
-        raise RuntimeError("run_case() was called inside a running event loop with an async agent; "
-                           "use `await calibragate.arun_case(...)` instead")
     trace, root, token, stack_token, real_start = _begin_case(case, session, repeat)
     try:
         if inspect.iscoroutinefunction(agent_fn):
-            value = asyncio.run(agent_fn(case.get("input")))
+            value = _run_coroutine(agent_fn(case.get("input")))
         else:
             value = agent_fn(case.get("input"))
             if inspect.isawaitable(value):
-                if _running_loop():
-                    raise RuntimeError("the agent returned an awaitable inside a running event loop; "
-                                       "use `await calibragate.arun_case(...)`")
-                value = asyncio.run(value)
+                value = _run_coroutine(value)
         _record_output(root, value)
     except Exception as exc:  # the agent crashed (or the cassette missed): a test result, not a harness error
         _fail(root, exc)

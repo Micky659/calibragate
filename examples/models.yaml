@@ -1,0 +1,11 @@
+# A community feed of model retirements and prices for Modelbot (calibragate/modelbot.py).
+# Illustrative entries: replace with the real feed you follow. Prices are USD per 1M tokens.
+models:
+  - id: example/agent-model-2025
+    retire_on: 2027-02-15
+    replacement: example/agent-model-2026
+    price_in: 3.00
+    price_out: 15.00
+  - id: example/agent-model-2026
+    price_in: 2.00
+    price_out: 10.00

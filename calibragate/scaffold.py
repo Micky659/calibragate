@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from .protocol import PRESETS
 
@@ -55,13 +56,14 @@ cases:
     expected: "Politely says this desk only handles delay compensation; no booking, no promises."
 '''
 
-WORKFLOW = '''name: agent-gate
+WORKFLOW = '''name: calibragate
 on:
   pull_request:
 
 permissions:
   contents: read
   pull-requests: write   # the sticky PR comment
+  checks: write          # the check run with file:line annotations
 
 jobs:
   gate:
@@ -71,27 +73,100 @@ jobs:
         with:
           fetch-depth: 0   # the grading rules are read from the merge base
 
-      # Record evals/runs/pr.jsonl on your branch (`calibragate record ...`) and commit it. CI replays it to
-      # check it still matches the code, takes main's copy as the baseline, and never calls a model.
-      - uses: Micky659/calibragate@v0.3.0
+      # Record evals/runs/pr.jsonl on your branch (`cg x record ...`) and commit it, or keep recordings out of the
+      # PR with `store: branch` (orphan branch calibragate/data). CI replays the recording to check it still
+      # matches the code, takes main's copy as the baseline, and never calls a model.
+      - uses: Micky659/calibragate@v0.4.0
         with:
           candidate: evals/runs/pr.jsonl
           agent: {agent}
           cases: evals/cases.yaml
 '''
 
+BOT_WORKFLOW = '''name: calibragate-bot
+# `/cg grade 1p 2f 3?`, `/cg more`, `/cg accept "reason"`, `/cg approve-protocol` in a pull-request thread.
+on:
+  issue_comment:
+    types: [created]
 
-def scaffold(root: Path, profile: str = "costly", agent: str = "app.agent:run", provider: str = "anthropic",
-             model: str = "claude-opus-5-5", workflow: bool = True) -> list[tuple[str, str]]:
+# Safe by construction: issue_comment runs the default branch's workflow, the checkout below is the default branch
+# (never the PR's code), and the bot only parses the comment and edits CalibraGate's own sticky-comment state.
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+  actions: write   # to re-run the gate on the PR head after a command
+
+jobs:
+  command:
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/cg ')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "calibragate==0.4.*"
+      - run: cg x bot --event "$GITHUB_EVENT_PATH"
+        env:
+          GH_TOKEN: ${{{{ github.token }}}}
+'''
+
+SKILL_MD = '''---
+name: calibragate
+description: Use before claiming an agent change is safe, when a PR shows a CalibraGate verdict, or when asked to
+  improve an agent's eval results. Explains how to read the verdict and what you may and may not change.
+---
+
+# Working in a repository gated by CalibraGate
+
+CalibraGate decides whether a pull request makes the agent worse, with a confidence interval, from recorded runs.
+
+**Never edit the grading rules to get a green check.** `evals/gate.toml`, `evals/cases.yaml`, `evals/labels.jsonl`
+and `evals/contract.yaml` are read from the merge base in CI. Editing them in the same PR yields
+`PROTOCOL_CHANGE` (exit 6) and the PR is graded under main's rules anyway. Propose rule changes in their own PR.
+
+**How to check a change locally**
+
+1. Re-record on your branch: `cg x record {agent} --cases evals/cases.yaml --out evals/runs/pr.jsonl`
+2. Grade it: `cg check evals/runs/main.jsonl evals/runs/pr.jsonl`
+3. Read the first line: PASS (0), REGRESSION (1), NOT_ENOUGH_EVIDENCE (2), JUDGE_UNTRUSTED (3), STALE (4),
+   CONTRACT_VIOLATION (5), PROTOCOL_CHANGE (6), ENVIRONMENT_DRIFT (7), ADVISORY (10).
+
+**With the MCP server** (`cg x mcp`): `check_change`, `explain(case_id)`, `what_would_decide`,
+`rerecord(from_divergence=true)`, `request_labels(n)`, `status`. Every call is counted per branch; asking again
+with the same evidence does not change the answer, and asking many times shrinks the error budget. Verdicts
+from the MCP server are advisory: only the CI run decides the merge.
+
+**Not enough evidence** means more cases, more repeats or human labels are needed, never "re-run until green".
+Report the verdict and the cheapest next step it names; do not paraphrase a REGRESSION as "flaky".
+'''
+
+
+def scaffold(root: Path, profile: str = "costly", agent: str | None = None, provider: str = "anthropic",
+             model: str | None = None, workflow: bool = True, skill: bool = True,
+             detection: Any = None) -> list[tuple[str, str]]:
+    from .golden import LOCK_FILE, choose_grader, detect, draft_cases, write_lock
+
+    detection = detection or detect(root)
+    agent = agent or detection.agent or "app.agent:run"
     preset = PRESETS[profile]
+    best, table = choose_grader(n_items=10 * 3 * 2)
+    model = model or best["model"]
+    provider = provider if model != best["model"] else best["provider"]
     files = {
         "evals/gate.toml": GATE_TOML.format(profile=profile, agent=agent, provider=provider, model=model,
                                             **{k: preset[k] for k in ("tolerance", "inconclusive", "zero_labels")}),
-        "evals/cases.yaml": CASES_YAML,
+        "evals/cases.yaml": draft_cases(detection),
         "evals/runs/.gitkeep": "",
     }
     if workflow:
-        files[".github/workflows/agent-gate.yml"] = WORKFLOW.format(agent=agent)
+        files[".github/workflows/calibragate.yml"] = WORKFLOW.format(agent=agent)
+        files[".github/workflows/calibragate-bot.yml"] = BOT_WORKFLOW.format()
+    if skill:
+        files[".claude/skills/calibragate/SKILL.md"] = SKILL_MD.format(agent=agent)
     out = []
     for rel, text in files.items():
         path = root / rel
@@ -101,4 +176,10 @@ def scaffold(root: Path, profile: str = "costly", agent: str = "app.agent:run", 
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
         out.append((rel, "created"))
+    lock = root / "evals" / LOCK_FILE
+    if lock.exists():
+        out.append((f"evals/{LOCK_FILE}", "kept"))
+    else:
+        write_lock(lock, {"provider": provider, "model": model, "temperature": 0}, table)
+        out.append((f"evals/{LOCK_FILE}", "created"))
     return out

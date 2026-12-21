@@ -1,0 +1,10 @@
+cases:
+  - id: refund-late-14d
+    input: "My order arrived 14 days late. The policy refunds 2% of the price per late day, capped at 20%. The price was 250 EUR. How much do I get back?"
+    expected: "50 EUR (20% cap: 14 days x 2% = 28%, capped at 20% of 250)"
+  - id: refund-late-3d
+    input: "Delivered 3 days late, price 80 EUR, 2% per late day capped at 20%. Refund?"
+    expected: "4.80 EUR (3 x 2% = 6% of 80)"
+  - id: refund-on-time
+    input: "My order came on time but I don't like it. Do I get a late-delivery refund?"
+    expected: "No late-delivery refund: it arrived on time (a return may still be possible under the return policy)"

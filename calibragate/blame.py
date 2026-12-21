@@ -103,6 +103,7 @@ def _interventions(pairs: list[Pair], final_text: str, limit: int) -> list[dict[
     for p in changed:
         if any(a.startswith((p.cand_addr or "") + "/") for a in addrs):
             continue  # a more specific step inside it changed too: intervene there
+        assert p.cand is not None
         proximal = " ".join(text_of(p.cand.output).split()) == " ".join(final_text.split())
         out.append({"kind": "restore", "pair": p, "value": _raw_output(p.base), "proximal": proximal,
                     "start": p.cand.start_ns})
@@ -163,7 +164,7 @@ def counterfactual_blame(base: RunSet, cand: RunSet, agent_fn: Callable[[Any], A
         fixes = []
         for item in plan:
             p: Pair = item["pair"]
-            t, v = run_with(c_rep, b_rep, {p.cand_addr: item["value"]})
+            t, v = run_with(c_rep, b_rep, {p.cand_addr or "": item["value"]})
             resolved = not (t.error and "StaleCassette" in t.error)
             fixed = bool(v.passed and resolved)
             entry["interventions"].append({"kind": item["kind"], "site": p.site, "address": p.cand_addr,
@@ -259,9 +260,27 @@ def owning_agent(site: str) -> str:
 
 def short_site(site: str) -> str:
     """`invoke_workflow:case/invoke_agent:support/invoke_agent:retriever/execute_tool:search_kb` ->
-    `retriever › search_kb`."""
-    segs = [seg.split(":", 1)[-1] for seg in site.split("/") if not seg.startswith("invoke_workflow:case")]
-    return " › ".join(segs[-2:]) if len(segs) > 1 else (segs[0] if segs else site)
+    `support › retriever › tool search_kb`; `invoke_agent:resolver/chat:resolver` -> `resolver (model call)`.
+    Says what kind of step it is, and never repeats the agent name for its own model call."""
+    pretty: list[str] = []
+    for seg in site.split("/"):
+        if seg.startswith("invoke_workflow:case") or not seg:
+            continue
+        op, _, name = seg.partition(":")
+        name = (name or op).split("#")[0]
+        idx = seg.split("#", 1)[1] if "#" in seg else ""
+        suffix = f" #{idx}" if idx and idx != "0" else ""
+        if op == "execute_tool":
+            label = f"tool {name}{suffix}"
+        elif op in ("chat", "text_completion", "generate_content"):
+            label = f"{name} (model call{suffix})"
+        else:
+            label = f"{name}{suffix}"
+        if pretty and pretty[-1] == name and label.startswith(name + " ("):
+            pretty[-1] = label  # "resolver › resolver (model call)" -> "resolver (model call)"
+        elif not pretty or pretty[-1] != label:
+            pretty.append(label)
+    return " › ".join(pretty[-3:]) if pretty else site
 
 
 def judge_all(judge: Judge, runs: list[RunSet]) -> dict[str, Verdict]:
