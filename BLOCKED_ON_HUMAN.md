@@ -8,7 +8,7 @@ clean copy with a fresh Python 3.11 environment.
 ```text
 $ ruff check .                        All checks passed!
 $ mypy                                Success: no issues found in 45 source files
-$ pytest -q                           187 passed
+$ pytest -q                           189 passed
 $ python scripts/sync_docs.py --check (exit 0)
 ```
 
@@ -19,7 +19,7 @@ $ python scripts/sync_docs.py --check (exit 0)
 | `inspect_refund_mini.eval` | Inspect AI 0.3.298 on `deepseek-flash`, 2 samples × 2 epochs | `.eval` files use Zstandard, which Python's `zipfile` cannot read |
 | `evalshift/` | EvalShift 1.8.1, `deepseek-flash` vs `deepseek-v4-pro`, 3 cases × 2 samples | every guessed field name was wrong; scores live in a separate `scores.jsonl` |
 | `pydantic_ai_otlp.json` | PydanticAI 2.83 with native OTel, one tool call | question and answer were read as empty; step attribution was right |
-| annotation queues | live push and read-back on Langfuse Cloud and LangSmith (EU) | see below; **pulled grades are waiting for you (§2.1)** |
+| `queues/langfuse.json`, `queues/langsmith.json` | 3 items pushed to each platform, graded by a person in the web UI, pulled back; account ids replaced | ids, π and seed survived; all 6 grades read correctly |
 
 **Do the platforms keep item ids and π?** Yes, both. π is not shown to reviewers: the platform holds a salted SHA-256
 commitment to it, which came back unchanged from both. Labels whose commitment is missing or does not match go to
@@ -52,15 +52,9 @@ diagnostics (κ) only, as Ruling H2 asks. Tests cover a platform that drops the 
 
 ## 2. Waiting for you
 
-### 2.1 Six clicks: grade the test items
+### 2.1 Grading: done
 
-1. Langfuse, 3 items, score "pass or fail": open your project at <https://cloud.langfuse.com>, then **Human Annotation**
-   and the queue whose id is in `.env`.
-2. LangSmith, 3 items, feedback key `correct`, 1 or 0. Open **Annotation queues → calibragate-test** at
-   <https://eu.smith.langchain.com>.
-
-Grade what you see: does the answer match the reference? Then `cg queue pull` turns them into the last two fixtures.
-The draw manifests are in `.calibragate/live-queues/` (not in git).
+All six test items were graded on 2026-12-23 and are now fixtures.
 
 ### 2.2 GitHub settings
 

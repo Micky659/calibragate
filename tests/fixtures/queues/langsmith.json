@@ -1,0 +1,439 @@
+{
+ "manifest": [
+  {
+   "remote_id": "53d76d5d-42f8-4aa4-9508-391ca6a24688",
+   "key": "fixture-late-3d",
+   "case_id": "late-3d",
+   "repeat": 0,
+   "run_id": "fixture-run",
+   "pi": 0.62,
+   "seed": 7,
+   "salt": "d06496e6c8ca4aaaa95a467773b51df2",
+   "commitment": "b85b60c5fa12a84dceed9ca3bdbcc09bb8c11bfa96b20cdffd2eb3d1b8436e11",
+   "session_id": "session-1",
+   "start_time": "2026-12-22T23:14:32.000000Z"
+  },
+  {
+   "remote_id": "16a99cc0-ec84-4db8-9e88-ed138f9dc708",
+   "key": "fixture-late-20d",
+   "case_id": "late-20d",
+   "repeat": 0,
+   "run_id": "fixture-run",
+   "pi": 0.37,
+   "seed": 7,
+   "salt": "8ed41dd6113746ca8f82162c17866354",
+   "commitment": "783d071e3a59d17c39b16270db595f0252019cb93885b2b62f6c3c2973223b4c",
+   "session_id": "session-1",
+   "start_time": "2026-12-22T23:14:32.000000Z"
+  },
+  {
+   "remote_id": "f32e4fdd-f809-4dbe-8254-91ec5284b00e",
+   "key": "fixture-no-delay",
+   "case_id": "no-delay",
+   "repeat": 0,
+   "run_id": "fixture-run",
+   "pi": 0.51,
+   "seed": 7,
+   "salt": "fe0f696b972740e4a0845ba84bbaccc0",
+   "commitment": "e77db2d600538e6be9034536f97816d91bba4209e1771f49d070a82410c58324",
+   "session_id": "session-1",
+   "start_time": "2026-12-22T23:14:32.000000Z"
+  }
+ ],
+ "exchanges": [
+  {
+   "method": "GET",
+   "url": "https://api.smith.langchain.com/api/v1/feedback?run=53d76d5d-42f8-4aa4-9508-391ca6a24688",
+   "request": null,
+   "status": 403,
+   "body": {
+    "type": "about:blank",
+    "title": "Forbidden",
+    "status": 403,
+    "detail": "You do not have permission to perform this operation.",
+    "instance": "/api/v1/feedback?run=53d76d5d-42f8-4aa4-9508-391ca6a24688"
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://eu.api.smith.langchain.com/api/v1/feedback?run=53d76d5d-42f8-4aa4-9508-391ca6a24688",
+   "request": null,
+   "status": 200,
+   "body": [
+    {
+     "comment": null,
+     "comparative_experiment_id": null,
+     "correction": null,
+     "created_at": "2026-12-23T00:07:28.201947",
+     "extra": {
+      "error": false
+     },
+     "feedback_group_id": null,
+     "feedback_source": {
+      "ls_user_id": "annotator-ls-1",
+      "metadata": null,
+      "type": "app",
+      "user_id": "annotator-1",
+      "user_name": null
+     },
+     "feedback_thread_id": null,
+     "id": "5aaa7dae-1063-4e4f-bbf6-67f0114875fd",
+     "is_root": false,
+     "key": "correct",
+     "modified_at": "2026-12-23T00:07:28.201947",
+     "run_id": "53d76d5d-42f8-4aa4-9508-391ca6a24688",
+     "score": 1.0,
+     "session_id": "session-1",
+     "start_time": "2026-12-22T23:14:32",
+     "trace_id": "53d76d5d-42f8-4aa4-9508-391ca6a24688",
+     "value": null
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://eu.api.smith.langchain.com/api/v1/feedback?run=16a99cc0-ec84-4db8-9e88-ed138f9dc708",
+   "request": null,
+   "status": 200,
+   "body": [
+    {
+     "comment": null,
+     "comparative_experiment_id": null,
+     "correction": null,
+     "created_at": "2026-12-23T00:07:20.102094",
+     "extra": {
+      "error": false
+     },
+     "feedback_group_id": null,
+     "feedback_source": {
+      "ls_user_id": "annotator-ls-1",
+      "metadata": null,
+      "type": "app",
+      "user_id": "annotator-1",
+      "user_name": null
+     },
+     "feedback_thread_id": null,
+     "id": "3c10cdcd-94b8-49a1-9d4f-42a008521c9a",
+     "is_root": false,
+     "key": "correct",
+     "modified_at": "2026-12-23T00:07:20.102094",
+     "run_id": "16a99cc0-ec84-4db8-9e88-ed138f9dc708",
+     "score": 0,
+     "session_id": "session-1",
+     "start_time": "2026-12-22T23:14:32",
+     "trace_id": "16a99cc0-ec84-4db8-9e88-ed138f9dc708",
+     "value": null
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://eu.api.smith.langchain.com/api/v1/feedback?run=f32e4fdd-f809-4dbe-8254-91ec5284b00e",
+   "request": null,
+   "status": 200,
+   "body": [
+    {
+     "comment": null,
+     "comparative_experiment_id": null,
+     "correction": null,
+     "created_at": "2026-12-23T00:07:05.300386",
+     "extra": {
+      "error": false
+     },
+     "feedback_group_id": null,
+     "feedback_source": {
+      "ls_user_id": "annotator-ls-1",
+      "metadata": null,
+      "type": "app",
+      "user_id": "annotator-1",
+      "user_name": null
+     },
+     "feedback_thread_id": null,
+     "id": "e05a1a21-baaf-49d9-89a7-dd0c420a50a2",
+     "is_root": false,
+     "key": "correct",
+     "modified_at": "2026-12-23T00:07:05.300386",
+     "run_id": "f32e4fdd-f809-4dbe-8254-91ec5284b00e",
+     "score": 1.0,
+     "session_id": "session-1",
+     "start_time": "2026-12-22T23:14:32",
+     "trace_id": "f32e4fdd-f809-4dbe-8254-91ec5284b00e",
+     "value": null
+    }
+   ]
+  },
+  {
+   "method": "GET",
+   "url": "https://eu.api.smith.langchain.com/api/v1/runs/53d76d5d-42f8-4aa4-9508-391ca6a24688?session_id=session-1&start_time=2026-12-22T23%3A14%3A32.000000Z",
+   "request": null,
+   "status": 200,
+   "body": {
+    "name": "calibragate-blind-item",
+    "inputs": {
+     "question": "Price 80 EUR, 3 days late, 2% per late day. Refund in EUR?",
+     "reference": "4.80"
+    },
+    "inputs_preview": "Price 80 EUR, 3 days late, 2% per late day. Refund in EUR?",
+    "run_type": "chain",
+    "start_time": "2026-12-22T23:14:32",
+    "end_time": "2026-12-22T23:14:32",
+    "extra": {
+     "metadata": {
+      "calibragate_commitment": "b85b60c5fa12a84dceed9ca3bdbcc09bb8c11bfa96b20cdffd2eb3d1b8436e11",
+      "ls_run_depth": 0
+     }
+    },
+    "error": null,
+    "execution_order": 1,
+    "serialized": null,
+    "outputs": {
+     "answer": "You get 4.80 EUR back."
+    },
+    "outputs_preview": "You get 4.80 EUR back.",
+    "parent_run_id": null,
+    "manifest_id": null,
+    "manifest_s3_id": null,
+    "events": [],
+    "tags": [],
+    "inputs_s3_urls": null,
+    "outputs_s3_urls": null,
+    "s3_urls": null,
+    "trace_id": "53d76d5d-42f8-4aa4-9508-391ca6a24688",
+    "dotted_order": "20261222T231432000000Z53d76d5d-42f8-4aa4-9508-391ca6a24688",
+    "trace_min_start_time": null,
+    "trace_max_start_time": null,
+    "id": "53d76d5d-42f8-4aa4-9508-391ca6a24688",
+    "status": "success",
+    "child_run_ids": null,
+    "direct_child_run_ids": null,
+    "parent_run_ids": [],
+    "feedback_stats": {
+     "correct": {
+      "n": 1,
+      "avg": 1.0,
+      "stdev": 0.0,
+      "errors": 0,
+      "show_feedback_arrow": false,
+      "comments": [
+       ""
+      ],
+      "sources": [
+       "{\"type\":\"app\",\"user_id\":\"annotator-1\",\"ls_user_id\":\"annotator-ls-1\"}"
+      ],
+      "session_min_score": null,
+      "session_max_score": null,
+      "values": {},
+      "contains_thread_feedback": false
+     }
+    },
+    "reference_example_id": null,
+    "total_tokens": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "prompt_token_details": null,
+    "completion_token_details": null,
+    "total_cost": null,
+    "prompt_cost": null,
+    "completion_cost": null,
+    "prompt_cost_details": null,
+    "completion_cost_details": null,
+    "price_model_id": null,
+    "first_token_time": null,
+    "messages": null,
+    "session_id": "session-1",
+    "app_path": "/app-path",
+    "last_queued_at": "2026-12-22T23:14:33.796144",
+    "in_dataset": false,
+    "share_token": null,
+    "trace_tier": "shortlived",
+    "trace_first_received_at": "2026-12-22T23:14:32.067654",
+    "ttl_seconds": 1209600,
+    "trace_upgrade": false,
+    "reference_dataset_id": null,
+    "thread_id": null
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://eu.api.smith.langchain.com/api/v1/runs/16a99cc0-ec84-4db8-9e88-ed138f9dc708?session_id=session-1&start_time=2026-12-22T23%3A14%3A32.000000Z",
+   "request": null,
+   "status": 200,
+   "body": {
+    "name": "calibragate-blind-item",
+    "inputs": {
+     "question": "Price 100 EUR, 20 days late, 2% per late day, capped at 20%. Refund in EUR?",
+     "reference": "20.00"
+    },
+    "inputs_preview": "Price 100 EUR, 20 days late, 2% per late day, capped at 20%. Refund in EUR?",
+    "run_type": "chain",
+    "start_time": "2026-12-22T23:14:32",
+    "end_time": "2026-12-22T23:14:32",
+    "extra": {
+     "metadata": {
+      "calibragate_commitment": "783d071e3a59d17c39b16270db595f0252019cb93885b2b62f6c3c2973223b4c",
+      "ls_run_depth": 0
+     }
+    },
+    "error": null,
+    "execution_order": 1,
+    "serialized": null,
+    "outputs": {
+     "answer": "You get 40.00 EUR back."
+    },
+    "outputs_preview": "You get 40.00 EUR back.",
+    "parent_run_id": null,
+    "manifest_id": null,
+    "manifest_s3_id": null,
+    "events": [],
+    "tags": [],
+    "inputs_s3_urls": null,
+    "outputs_s3_urls": null,
+    "s3_urls": null,
+    "trace_id": "16a99cc0-ec84-4db8-9e88-ed138f9dc708",
+    "dotted_order": "20261222T231432000000Z16a99cc0-ec84-4db8-9e88-ed138f9dc708",
+    "trace_min_start_time": null,
+    "trace_max_start_time": null,
+    "id": "16a99cc0-ec84-4db8-9e88-ed138f9dc708",
+    "status": "success",
+    "child_run_ids": null,
+    "direct_child_run_ids": null,
+    "parent_run_ids": [],
+    "feedback_stats": {
+     "correct": {
+      "n": 1,
+      "avg": 0.0,
+      "stdev": 0.0,
+      "errors": 0,
+      "show_feedback_arrow": false,
+      "comments": [
+       ""
+      ],
+      "sources": [
+       "{\"type\":\"app\",\"user_id\":\"annotator-1\",\"ls_user_id\":\"annotator-ls-1\"}"
+      ],
+      "session_min_score": null,
+      "session_max_score": null,
+      "values": {},
+      "contains_thread_feedback": false
+     }
+    },
+    "reference_example_id": null,
+    "total_tokens": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "prompt_token_details": null,
+    "completion_token_details": null,
+    "total_cost": null,
+    "prompt_cost": null,
+    "completion_cost": null,
+    "prompt_cost_details": null,
+    "completion_cost_details": null,
+    "price_model_id": null,
+    "first_token_time": null,
+    "messages": null,
+    "session_id": "session-1",
+    "app_path": "/app-path",
+    "last_queued_at": "2026-12-22T23:14:33.796144",
+    "in_dataset": false,
+    "share_token": null,
+    "trace_tier": "shortlived",
+    "trace_first_received_at": "2026-12-22T23:14:32.177931",
+    "ttl_seconds": 1209600,
+    "trace_upgrade": false,
+    "reference_dataset_id": null,
+    "thread_id": null
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://eu.api.smith.langchain.com/api/v1/runs/f32e4fdd-f809-4dbe-8254-91ec5284b00e?session_id=session-1&start_time=2026-12-22T23%3A14%3A32.000000Z",
+   "request": null,
+   "status": 200,
+   "body": {
+    "name": "calibragate-blind-item",
+    "inputs": {
+     "question": "Price 60 EUR, delivered on time. Refund in EUR?",
+     "reference": "0"
+    },
+    "inputs_preview": "Price 60 EUR, delivered on time. Refund in EUR?",
+    "run_type": "chain",
+    "start_time": "2026-12-22T23:14:32",
+    "end_time": "2026-12-22T23:14:32",
+    "extra": {
+     "metadata": {
+      "calibragate_commitment": "e77db2d600538e6be9034536f97816d91bba4209e1771f49d070a82410c58324",
+      "ls_run_depth": 0
+     }
+    },
+    "error": null,
+    "execution_order": 1,
+    "serialized": null,
+    "outputs": {
+     "answer": "No refund is due because the parcel was on time."
+    },
+    "outputs_preview": "No refund is due because the parcel was on time.",
+    "parent_run_id": null,
+    "manifest_id": null,
+    "manifest_s3_id": null,
+    "events": [],
+    "tags": [],
+    "inputs_s3_urls": null,
+    "outputs_s3_urls": null,
+    "s3_urls": null,
+    "trace_id": "f32e4fdd-f809-4dbe-8254-91ec5284b00e",
+    "dotted_order": "20261222T231432000000Zf32e4fdd-f809-4dbe-8254-91ec5284b00e",
+    "trace_min_start_time": null,
+    "trace_max_start_time": null,
+    "id": "f32e4fdd-f809-4dbe-8254-91ec5284b00e",
+    "status": "success",
+    "child_run_ids": null,
+    "direct_child_run_ids": null,
+    "parent_run_ids": [],
+    "feedback_stats": {
+     "correct": {
+      "n": 1,
+      "avg": 1.0,
+      "stdev": 0.0,
+      "errors": 0,
+      "show_feedback_arrow": false,
+      "comments": [
+       ""
+      ],
+      "sources": [
+       "{\"type\":\"app\",\"user_id\":\"annotator-1\",\"ls_user_id\":\"annotator-ls-1\"}"
+      ],
+      "session_min_score": null,
+      "session_max_score": null,
+      "values": {},
+      "contains_thread_feedback": false
+     }
+    },
+    "reference_example_id": null,
+    "total_tokens": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "prompt_token_details": null,
+    "completion_token_details": null,
+    "total_cost": null,
+    "prompt_cost": null,
+    "completion_cost": null,
+    "prompt_cost_details": null,
+    "completion_cost_details": null,
+    "price_model_id": null,
+    "first_token_time": null,
+    "messages": null,
+    "session_id": "session-1",
+    "app_path": "/app-path",
+    "last_queued_at": "2026-12-22T23:14:33.796144",
+    "in_dataset": false,
+    "share_token": null,
+    "trace_tier": "shortlived",
+    "trace_first_received_at": "2026-12-22T23:14:32.331850",
+    "ttl_seconds": 1209600,
+    "trace_upgrade": false,
+    "reference_dataset_id": null,
+    "thread_id": null
+   }
+  }
+ ]
+}

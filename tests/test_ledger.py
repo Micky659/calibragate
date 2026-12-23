@@ -258,7 +258,8 @@ def test_records_do_not_carry_home_directories(demo, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     rec = gvr.build_record({**r, "protocol": {**r["protocol"], "source": str(tmp_path / "evals" / "gate.toml")}},
                            command=["calibragate", "check", "C:\\Users\\jo\\runs\\b.jsonl", "/home/jo/c.jsonl",
-                                    str(tmp_path / "x.jsonl"), "--offline", "runs/rel.jsonl"])
+                                    str(tmp_path / "x.jsonl"), "--offline", "runs/rel.jsonl",
+                                    str(tmp_path.parent / "elsewhere" / "z.jsonl")])
     assert rec["protocol"]["source"] == "evals/gate.toml"
     assert rec["reproducibility"]["command"] == ["calibragate", "check", "b.jsonl", "c.jsonl", "x.jsonl", "--offline",
-                                                 "runs/rel.jsonl"]
+                                                 "runs/rel.jsonl", "z.jsonl"]

@@ -1,0 +1,196 @@
+{
+ "manifest": [
+  {
+   "remote_id": "ab8ce5532f0a4142bb57969a11d27145",
+   "key": "fixture-late-3d",
+   "case_id": "late-3d",
+   "repeat": 0,
+   "run_id": "fixture-run",
+   "pi": 0.62,
+   "seed": 7,
+   "salt": "a0808d37ba4f4d8bb37421e8c8cb2577",
+   "commitment": "7e751bfe4aba0cc6af856cc0a457db70b3f5c3c0dceaacb02f9f1921ac375d2e"
+  },
+  {
+   "remote_id": "0b37e09da8cd4f999b0e841f7543b7cc",
+   "key": "fixture-late-20d",
+   "case_id": "late-20d",
+   "repeat": 0,
+   "run_id": "fixture-run",
+   "pi": 0.37,
+   "seed": 7,
+   "salt": "8997396d3d27436484d03de41f033a67",
+   "commitment": "8b0e911a1407e523735714d8592c050625e2a5487052cd61ab94e899cff17c47"
+  },
+  {
+   "remote_id": "53ac7f61ba684d73b30d5eeea170c846",
+   "key": "fixture-no-delay",
+   "case_id": "no-delay",
+   "repeat": 0,
+   "run_id": "fixture-run",
+   "pi": 0.51,
+   "seed": 7,
+   "salt": "de4f58507bc34d4bb1df2927027bda27",
+   "commitment": "adea057e800994194841f9c915315f91c5a7452f07efe98a24422ef67e7c6c48"
+  }
+ ],
+ "exchanges": [
+  {
+   "method": "GET",
+   "url": "https://cloud.langfuse.com/api/public/v3/scores?queueId=queue-1&fields=subject%2Cannotation&limit=100",
+   "request": null,
+   "status": 200,
+   "body": {
+    "data": [
+     {
+      "id": "52d17d97-f0f5-4dc2-a7d5-5e23336f5505",
+      "projectId": "project-1",
+      "name": "pass or fail",
+      "source": "ANNOTATION",
+      "timestamp": "2026-12-23T00:05:03.108Z",
+      "environment": "default",
+      "createdAt": "2026-12-23T00:05:03.582Z",
+      "updatedAt": "2026-12-23T00:05:03.582Z",
+      "authorUserId": "annotator-1",
+      "queueId": "queue-1",
+      "subject": {
+       "kind": "trace",
+       "id": "53ac7f61ba684d73b30d5eeea170c846"
+      },
+      "dataType": "CATEGORICAL",
+      "value": "Pass"
+     },
+     {
+      "id": "6a14b275-cc41-43ed-9aa9-7ae1130fcbf5",
+      "projectId": "project-1",
+      "name": "pass or fail",
+      "source": "ANNOTATION",
+      "timestamp": "2026-12-23T00:04:49.312Z",
+      "environment": "default",
+      "createdAt": "2026-12-23T00:04:49.261Z",
+      "updatedAt": "2026-12-23T00:04:49.261Z",
+      "authorUserId": "annotator-1",
+      "queueId": "queue-1",
+      "subject": {
+       "kind": "trace",
+       "id": "0b37e09da8cd4f999b0e841f7543b7cc"
+      },
+      "dataType": "CATEGORICAL",
+      "value": "Fail"
+     },
+     {
+      "id": "cc3c27b2-a2d2-4dac-be07-901c30fba134",
+      "projectId": "project-1",
+      "name": "pass or fail",
+      "source": "ANNOTATION",
+      "timestamp": "2026-12-23T00:04:30.073Z",
+      "environment": "default",
+      "createdAt": "2026-12-23T00:04:30.213Z",
+      "updatedAt": "2026-12-23T00:04:30.213Z",
+      "authorUserId": "annotator-1",
+      "queueId": "queue-1",
+      "subject": {
+       "kind": "trace",
+       "id": "ab8ce5532f0a4142bb57969a11d27145"
+      },
+      "dataType": "CATEGORICAL",
+      "value": "Pass"
+     }
+    ],
+    "meta": {
+     "limit": 100
+    }
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cloud.langfuse.com/api/public/v2/observations?traceId=ab8ce5532f0a4142bb57969a11d27145&fields=core%2Cmetadata&limit=10",
+   "request": null,
+   "status": 200,
+   "body": {
+    "data": [
+     {
+      "id": "9cf37406424a4401",
+      "traceId": "ab8ce5532f0a4142bb57969a11d27145",
+      "startTime": "2026-12-22T23:14:10.042Z",
+      "endTime": "2026-12-22T23:14:10.042Z",
+      "projectId": "project-1",
+      "parentObservationId": null,
+      "type": "SPAN",
+      "metadata": {
+       "calibragate_commitment": "7e751bfe4aba0cc6af856cc0a457db70b3f5c3c0dceaacb02f9f1921ac375d2e",
+       "scope.name": "calibragate",
+       "resourceAttributes.service.name": "calibragate",
+       "attributes.langfuse.trace.name": "calibragate-blind-item"
+      },
+      "modelId": null,
+      "inputPrice": null,
+      "outputPrice": null,
+      "totalPrice": null
+     }
+    ],
+    "meta": {}
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cloud.langfuse.com/api/public/v2/observations?traceId=0b37e09da8cd4f999b0e841f7543b7cc&fields=core%2Cmetadata&limit=10",
+   "request": null,
+   "status": 200,
+   "body": {
+    "data": [
+     {
+      "id": "72b365c679c8424c",
+      "traceId": "0b37e09da8cd4f999b0e841f7543b7cc",
+      "startTime": "2026-12-22T23:14:10.042Z",
+      "endTime": "2026-12-22T23:14:10.042Z",
+      "projectId": "project-1",
+      "parentObservationId": null,
+      "type": "SPAN",
+      "metadata": {
+       "calibragate_commitment": "8b0e911a1407e523735714d8592c050625e2a5487052cd61ab94e899cff17c47",
+       "scope.name": "calibragate",
+       "resourceAttributes.service.name": "calibragate",
+       "attributes.langfuse.trace.name": "calibragate-blind-item"
+      },
+      "modelId": null,
+      "inputPrice": null,
+      "outputPrice": null,
+      "totalPrice": null
+     }
+    ],
+    "meta": {}
+   }
+  },
+  {
+   "method": "GET",
+   "url": "https://cloud.langfuse.com/api/public/v2/observations?traceId=53ac7f61ba684d73b30d5eeea170c846&fields=core%2Cmetadata&limit=10",
+   "request": null,
+   "status": 200,
+   "body": {
+    "data": [
+     {
+      "id": "f7086eaf2b154ee0",
+      "traceId": "53ac7f61ba684d73b30d5eeea170c846",
+      "startTime": "2026-12-22T23:14:10.042Z",
+      "endTime": "2026-12-22T23:14:10.042Z",
+      "projectId": "project-1",
+      "parentObservationId": null,
+      "type": "SPAN",
+      "metadata": {
+       "calibragate_commitment": "adea057e800994194841f9c915315f91c5a7452f07efe98a24422ef67e7c6c48",
+       "scope.name": "calibragate",
+       "resourceAttributes.service.name": "calibragate",
+       "attributes.langfuse.trace.name": "calibragate-blind-item"
+      },
+      "modelId": null,
+      "inputPrice": null,
+      "outputPrice": null,
+      "totalPrice": null
+     }
+    ],
+    "meta": {}
+   }
+  }
+ ]
+}

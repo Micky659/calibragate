@@ -282,3 +282,30 @@ def test_queue_cli_round_trip_with_a_fake_langfuse(tmp_path, monkeypatch):
     assert len(pulled) == len(fake.queued) and sum(x.status == "labelled" for x in pulled) == 2
     monkeypatch.delenv("LANGFUSE_SECRET_KEY")
     assert main(["queue", "pull", *common]) == 69
+
+
+@pytest.mark.parametrize("platform", ["langfuse", "langsmith"])
+def test_pull_on_real_responses(platform, monkeypatch):
+    """Three items pushed, graded by a person in the web UI and pulled on 2026-12-23. Account ids are replaced."""
+    for k in ("LANGSMITH_ENDPOINT", "LANGFUSE_HOST"):
+        monkeypatch.delenv(k, raising=False)
+    fx = json.loads((FIXTURES / "queues" / f"{platform}.json").read_text(encoding="utf-8"))
+    seen = {e["url"]: (e["status"], e["body"]) for e in fx["exchanges"]}
+
+    def replay(method, url, headers, body):
+        assert method == "GET" and body is None
+        return seen[url]
+
+    def client():
+        if platform == "langfuse":
+            return adapters.Langfuse("queue-1", host="https://cloud.langfuse.com", public_key="pk", secret_key="sk",
+                                     transport=replay)
+        return adapters.LangSmith("queue-1", api_key="ls", transport=replay)
+
+    labels, other = client().pull(fx["manifest"])
+    assert {x.case_id: (x.human, x.pi, x.seed) for x in labels} == {
+        "late-3d": (1, 0.62, 7), "late-20d": (0, 0.37, 7), "no-delay": (1, 0.51, 7)}
+    assert other == []
+    edited = [{**m, "pi": 0.99} if m["case_id"] == "late-3d" else m for m in fx["manifest"]]
+    labels, other = client().pull(edited)  # π changed after the draw: that label is for diagnostics only
+    assert {x.case_id for x in labels} == {"late-20d", "no-delay"} and len(other) == 1

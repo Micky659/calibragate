@@ -109,6 +109,8 @@ def _portable(arg: Any) -> Any:
     if not isinstance(arg, str) or not (PurePosixPath(text).is_absolute() or PureWindowsPath(text).is_absolute()):
         return arg
     try:
+        if not Path(text).is_absolute():  # the other system's path: resolving it here would only glue it to the cwd
+            raise ValueError(text)
         return Path(text).resolve().relative_to(Path.cwd().resolve()).as_posix()
     except (OSError, ValueError):
         return PureWindowsPath(text).name if PureWindowsPath(text).is_absolute() else PurePosixPath(text).name
