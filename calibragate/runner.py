@@ -87,6 +87,7 @@ def replay(agent: str | Callable[[Any], Any], cassette: RunSet, cases: dict[str,
     stale: list[dict[str, str]] = []
     changed: list[str] = []
     cut_points: list[str] = []
+    crashed: list[dict[str, str]] = []
     for k, t in enumerate(cassette.traces):
         case = (cases or {}).get(t.case_id) or {"id": t.case_id, "input": t.input, "expected": t.expected,
                                                 "tags": t.tags}
@@ -97,6 +98,9 @@ def replay(agent: str | Callable[[Any], Any], cassette: RunSet, cases: dict[str,
         cut_points += [f"{t.case_id}#{t.repeat}: {w}" for w in session.cut_points]
         if new.error and ("StaleCassette" in new.error or "StaleRecording" in new.error):
             stale.append({"case_id": t.case_id, "repeat": str(t.repeat), "error": new.error[:300]})
+        elif new.error and not t.error and not faults:
+            crashed.append({"case_id": t.case_id, "repeat": str(t.repeat), "error": new.error[:300]})
+            changed.append(t.case_id)
         elif new.output_text != t.output_text and not faults:
             changed.append(t.case_id)
         out.traces.append(new)
@@ -108,6 +112,7 @@ def replay(agent: str | Callable[[Any], Any], cassette: RunSet, cases: dict[str,
                 "replay_validity": (int(stats.get("after_cut_live", 0)) / after) if after else None,
                 "serving_mismatch": int(stats.get("serving_mismatch", 0))}
     report = {"traces": len(cassette.traces), "stale": stale, "output_changed": sorted(set(changed)),
+              "crashed": crashed,
               "replay_validity": validity,
               "stats": dict(stats), "substituted": int(stats.get("tool_nearest", 0)),
               "legacy_llm_spans": int(stats.get("llm_legacy", 0)),

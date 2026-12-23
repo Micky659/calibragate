@@ -380,7 +380,8 @@ class ProbeReport:
     def as_dict(self) -> dict[str, Any]:
         return {"deterministic": self.deterministic, "verbosity_flips": self.verbosity_flips, "verbosity_n": self.verbosity_n,
                 "verbosity_rate": self.verbosity_rate, "consistency_flips": self.consistency_flips,
-                "consistency_n": self.consistency_n, "consistency_rate": self.consistency_rate,
+                "consistency_n": self.consistency_n,
+                "consistency_rate": "n/a" if self.deterministic else self.consistency_rate,
                 "max_flip_rate": self.max_flip_rate, "drift": self.drift}
 
 

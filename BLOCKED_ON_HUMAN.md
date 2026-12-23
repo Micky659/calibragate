@@ -1,82 +1,92 @@
-# What is done, what is mocked, and what needs you
+# What is done, what is not, and what needs you
 
-Status of the 0.3.0 → 0.4.0 roadmap ("Make CalibraGate the exam board for agent changes"), written at the end of the
-build. Everything below was run on Windows 11 with Python 3.12 in the repo's `.venv`.
+Status at 0.4.1: the pass that replaced mocks with real services. Run on Windows 11, Python 3.12, and repeated in a
+clean copy with a fresh Python 3.11 environment.
 
-## 1. Completed vs mocked
-
-### Final checks (exact output)
+## 1. Verified live, and not
 
 ```text
-$ ruff check .
-All checks passed!
-
-$ mypy
-Success: no issues found in 45 source files
-
-$ pytest -q
-........................................................................ [ 44%]
-........................................................................ [ 88%]
-...................                                                      [100%]
-163 passed in 69.47s (0:01:09)
-
-$ python scripts/sync_docs.py --check      # README numbers, sample PR comment, shipped schemas
-(exit 0)
+$ ruff check .                        All checks passed!
+$ mypy                                Success: no issues found in 45 source files
+$ pytest -q                           187 passed
+$ python scripts/sync_docs.py --check (exit 0)
 ```
 
-The 0.4.0 wheel and sdist build, pass `twine check`, install into a fresh virtualenv, and `cg demo` runs there.
-Phase 2.4's GitHub-hosted CI matrix (3.10–3.13) has not run on this code yet: it runs when you push.
+### Real fixtures (`tests/fixtures/`)
 
-### nordbahn under 0.4.0 (local run of the Action's own steps, offline)
-
-| branch | expected | got |
+| fixture | made with | what it uncovered |
 |---|---|---|
-| `perf/drop-calculator-tool` (#1) | NOT_ENOUGH_EVIDENCE | exit 2 ✅ |
-| `perf/trust-reported-delay` (#2) | REGRESSION | exit 1 ✅ |
-| `fix/need-info-without-amount` (#3) | PASS | exit 0 ✅ |
-| `chore/tidy-intake-prompt` (#4) | STALE | replay exit 4 ✅ |
-| `exp/widen-own-margin` (#5, staged change) | PROTOCOL_CHANGE | exit 6 ✅ |
+| `inspect_refund_mini.eval` | Inspect AI 0.3.298 on `deepseek-flash`, 2 samples × 2 epochs | `.eval` files use Zstandard, which Python's `zipfile` cannot read |
+| `evalshift/` | EvalShift 1.8.1, `deepseek-flash` vs `deepseek-v4-pro`, 3 cases × 2 samples | every guessed field name was wrong; scores live in a separate `scores.jsonl` |
+| `pydantic_ai_otlp.json` | PydanticAI 2.83 with native OTel, one tool call | question and answer were read as empty; step attribution was right |
+| annotation queues | live push and read-back on Langfuse Cloud and LangSmith (EU) | see below; **pulled grades are waiting for you (§2.1)** |
 
-No re-recording was needed, and none of the DeepSeek key was spent in this phase.
+**Do the platforms keep item ids and π?** Yes, both. π is not shown to reviewers: the platform holds a salted SHA-256
+commitment to it, which came back unchanged from both. Labels whose commitment is missing or does not match go to
+diagnostics (κ) only, as Ruling H2 asks. Tests cover a platform that drops the metadata.
 
-### Built and tested end to end (offline)
+### Live DeepSeek runs (2026-12-22, $0.40 in total)
 
-| area | what | tested by |
-|---|---|---|
-| capture | zero-decorator patches for OpenAI/Anthropic SDKs (sync, async, streaming), `httpx`/`requests`, step attribution, JCS request keys, serving fingerprints, 1:1 cut-point replay | `tests/test_capture*.py` with the real SDK clients over mock transports |
-| store | content-addressed store; branch (orphan `calibragate/data`), folder and Actions-artifact backends | temp git repos |
-| semconv | three OTel GenAI generations + OpenInference | fixtures |
-| statistics | group-sequential looks, betting CS, BH/gatekeeping, judge-swap TOST, drift e-process, sealed holdout, robust sampler | `tests/test_stats24.py`, `docs/conformance.md` |
-| records | ledger (ULID files, per-system chains, label batches, protocol/override events), GVR v0 complete, CLR v0, in-toto, OTel span, conformance kit, evidence pack | `tests/test_ledger.py`, `tests/test_assets25.py` |
-| control arm | `cg control`, exit 7, baseline refresh | `tests/test_ledger.py` |
-| MCP | six tools, tamper refusal, query counter | `tests/test_ledger.py`, `tests/test_trust.py` |
-| GateBench v1 | mutation operators, 9 gates, tracks a–f | `tests/test_adapters.py`, `docs/gatebench.md` |
-| modelbot, badge | feed parser, plan, PR body; shields endpoint JSON | `tests/test_assets25.py` |
+| check | result |
+|---|---|
+| zero-decorator capture | record, offline replay without a key (exit 0), one prompt word changed → STALE (exit 4). The first try failed: redaction had broken the recorded JSON. Fixed |
+| model switch `deepseek-flash` → `deepseek-v4-pro` on nordbahn, 99 runs per arm | PASS |
+| GateBench track f, same switch judged on replayed tools | replay and live agree: both PASS, 100.0% → 100.0%, gap 0.0 points. One switch with no regression in it: it does not show that replay would catch one |
 
-### Mocked or scaffold only (never touched a live service)
+### Still never run against the real thing
 
-| item | why | what would make it real |
-|---|---|---|
-| Sigstore signing | needs GitHub Actions OIDC | §3.2 |
-| S3 and OCI store backends | no `boto3`/bucket, no `oras` | §3.1 |
-| Langfuse and LangSmith queue clients | no accounts; tested against fake transports built from the public API docs | §3.1 + §3.3 |
-| Inspect AI and EvalShift importers | synthetic logs; **the EvalShift `raw.jsonl` field names are a guess** (the importer accepts several common spellings) | §3.3 |
-| six framework scaffolds | they import their frameworks, which are not installed; CI only checks that they parse and expose `run()` | §3.1 |
-| MLflow evaluator, Inspect scorer | scaffolds, not installed or run | §3.1 |
-| modelbot workflow, nightly A/A workflow | templates; never run on GitHub | §3.2 |
-| GateBench track f | simulated replay/live gap N(0.03, 0.02) | §3.1 (live pairs) |
-| `server.json` | not submitted | §3.5 |
+| item | why |
+|---|---|
+| Sigstore signing of a record | needs a GitHub Actions identity; the first nordbahn pull request after the migration does it. The command lines were checked against the real sigstore 4.6 client |
+| six framework scaffolds (`examples/frameworks/`: OpenAI Agents SDK, Claude Agent SDK, LangGraph, PydanticAI, CrewAI, ADK) | frameworks not installed; the defaults need OpenAI, Anthropic or Google keys. PydanticAI itself ran on DeepSeek, the scaffold did not |
+| MLflow evaluator, Inspect scorer (`integrations/`) | `mlflow` not installed; Inspect ran with its own scorer, not with ours |
+| S3 and OCI store backends | no bucket, no `oras` |
+| modelbot and nightly A/A workflows | templates: YAML, shell and every `cg` flag are checked by actionlint 1.7.12 and unit tests; never scheduled |
 
 ### Known gaps
 
-* The Action does not yet persist a ledger, sign records or read the MCP query counter by itself: pass
-  `args: "--ledger ledger --sign --agent-queries N"` and add `id-token: write` to use them.
-* nordbahn still commits `evidence/run.jsonl` in PRs. Moving it to the `calibragate/data` store needs a workflow
-  with `contents: write` and one recording run (§3.2).
-* The regulated profile's CODEOWNERS check reads the file from the repo; it cannot see whether GitHub enforces it
-  (branch protection is a setting, §3.2).
+* A pull request that changes nothing the agent does (docs only) is still graded like any other and can get
+  NOT_ENOUGH_EVIDENCE, because the gate compares main's recording with itself as if it were a second sample.
+* Two repositories sharing one data branch are not supported. Fork pull requests cannot write or sign records.
+* The regulated profile reads CODEOWNERS from the repository; it cannot see whether GitHub enforces it.
 
-## 2. Offline kill criteria
+## 2. Waiting for you
+
+### 2.1 Six clicks: grade the test items
+
+1. Langfuse, 3 items, score "pass or fail": open your project at <https://cloud.langfuse.com>, then **Human Annotation**
+   and the queue whose id is in `.env`.
+2. LangSmith, 3 items, feedback key `correct`, 1 or 0. Open **Annotation queues → calibragate-test** at
+   <https://eu.smith.langchain.com>.
+
+Grade what you see: does the answer match the reference? Then `cg queue pull` turns them into the last two fixtures.
+The draw manifests are in `.calibragate/live-queues/` (not in git).
+
+### 2.2 GitHub settings
+
+* **nordbahn-claims-agent:** Settings → Branches → protect `master`: require `agent-gate / gate` and a code-owner review.
+  Leave `calibragate/data` unprotected, or let GitHub Actions bypass: the workflow pushes to it.
+* **calibragate:** the same for `master`.
+
+### 2.3 Optional keys
+
+| env var | for | est. spend |
+|---|---|---|
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | run each framework scaffold once | < $1 each on a small model |
+| `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`), `LANGFUSE_ANNOTATION_QUEUE_ID`, `LANGSMITH_ANNOTATION_QUEUE_ID` | already in `.env`; only needed again on another machine | free |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, a bucket | S3 backend | cents |
+
+### 2.4 Releases and submissions
+
+1. calibragate: commit, push, tag `v0.4.1`, approve the `pypi` environment. Then `mcp-publisher publish` for the registry.
+2. nordbahn: store the recording, push `calibragate/data`, then push `master`. A new pull request makes the first signed
+   record.
+3. Hugging Face: `dist/hf-nordbahn-dataset/` is redacted, scanned and ready to upload. Its card says MIT: change it if you
+   want another licence.
+4. Drafts in `docs/drafts/`: OTel GenAI SIG issue, Every Eval Ever pull request, methods post, comparison, demo script.
+5. The comprehension study needs 20 developers for about 15 minutes each.
+
+## 3. Offline kill criteria
 
 From `docs/conformance.md` (`cg conformance`, 107 s, α = 0.025) and `docs/gatebench.md` (`cg gatebench --reps 120
 --seed 11`). Monte Carlo estimates; a missed criterion keeps its feature off by default.
@@ -99,67 +109,9 @@ GateBench v1, CalibraGate 0.4 against the most common rule (fixed threshold):
 | b: re-run until green | 1.8% / 87.6% | 49.5% / 0.0% |
 | d: agent iterates 20 variants | 3.1% / 80.0% | 75.4% / 0.0% |
 | e: PR loosens its own rules | 0.0% / 100% (PROTOCOL_CHANGE, by design) | 83.2% / 0.0% |
-| f: model switch, replay vs live (simulated) | agreement 68%; replay PASS / live REGRESSION 0.2% | — |
+| f: model switch, replay vs live | see `docs/gatebench.md`: measured live, replay and live agree: both PASS, 100.0% → 100.0%, gap 0.0 points. One switch with no regression in it: it does not show that replay would catch one | — |
 
-**Read the false-block column honestly.** At GateBench's 60 cases × 3 runs with 20 labels per version, CalibraGate
-refuses to pass most harmless changes because the evidence cannot rule out a 5-point drop. That is the point of the
-methods post, but it is also the main adoption risk: teams need more cases or repeats (`cg power --decompose` prices
-them) or a wider tolerance.
-
-## 3. Blocked on you
-
-### 3.1 Keys and accounts (estimated one-time spend)
-
-Estimates are rough: only the Claude prices were checked (Haiku 5.5 at $0.10 / $0.50 per million tokens in/out).
-Use a key with a spend limit.
-
-| env var(s) | for | est. spend |
-|---|---|---|
-| `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` | live capture check: record one real agent with `cg record`, replay it, edit a prompt, confirm STALE | < $0.50 |
-| same, plus `GOOGLE_API_KEY` for ADK | record each framework scaffold once (3 cases × 3 repeats) | < $1 each on a small model |
-| `DEEPSEEK_API_KEY` (already in `agora-studio/.env`) | GateBench track f live pairs on nordbahn: `cg check --model NEW` (both arms live), then `cg gatebench --track-f-pairs …` | ≈ $1–3 |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` + a queue id | real `cg queue push/pull` round trip | free tier |
-| `LANGSMITH_API_KEY` + a queue id | same | free tier |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, a bucket; `pip install boto3` | S3 store backend | cents |
-| GHCR login + `oras` CLI | OCI store backend | free |
-| a local `mlflow server` | MLflow evaluator scaffold | free |
-
-### 3.2 GitHub settings and permissions
-
-* **nordbahn-claims-agent:** Settings → Branches → protect `master`: require the `agent-gate / gate` check and a
-  review from code owners. CODEOWNERS is already committed.
-* **calibragate:** the same CODEOWNERS file (staged) and branch protection.
-* **To use signed records and the store in CI:** add `permissions: {id-token: write, contents: write}` to the
-  workflow that runs the Action. `contents: write` lets it push the orphan `calibragate/data` branch.
-* **Modelbot / nightly A/A templates:** copy from `examples/workflows/` into a repo, set `vars.AGENT_MODEL` /
-  `vars.AGENT_ENTRY` and the model key as a secret, and allow Actions to create pull requests (Settings → Actions →
-  General → Workflow permissions).
-
-### 3.3 Real fixtures I could not make
-
-* An Inspect AI `.eval` log from a real run (any task, 2 epochs).
-* An EvalShift `raw.jsonl` from a real run, to fix the importer's field names.
-* A Langfuse and a LangSmith annotation-queue export with a few scores, to replace the fake transports in tests.
-* OTLP exports from LangGraph, PydanticAI or the OpenAI Agents SDK with their native OTel instrumentation on, to
-  check step attribution on real spans.
-
-### 3.4 Human labels
-
-* **No new nordbahn labels are needed** for 0.4.0: the 56 existing labels still calibrate the grader.
-* If you change the grader (model or rubric), run `cg judge-swap` first. It tells you whether the calibration
-  transfers or how many labels to add (typically 40–60, about 15 minutes with `cg label --web`).
-* The comprehension study (`docs/drafts/comprehension-study/`) needs 20 developers for about 15 minutes each.
-
-### 3.5 Releases and submissions waiting for you
-
-1. Commit and push calibragate, then tag `v0.4.0` (the release workflow publishes to PyPI after you approve the
-   `pypi` environment).
-2. Commit and push nordbahn master (pins `calibragate==0.4.0` and `@v0.4.0`), then update the PR branches and push
-   PR #5.
-3. MCP Registry: install `mcp-publisher`, run `mcp-publisher login github`, then `mcp-publisher publish` in the repo.
-   `server.json` and the README marker are ready. Do this after 0.4.0 is on PyPI, because the registry checks the
-   package.
-4. Hugging Face dataset: upload the nordbahn runs, labels and records with `docs/drafts/hf-dataset-card.md` as the
-   card. Run `cg redact` over the runs first.
-5. Post or adapt the drafts in `docs/drafts/`: the OTel GenAI SIG issue, the Every Eval Ever CLR pull request, the
-   methods blog post, the competitor comparison and the 4-minute demo script.
+**Read the false-block column honestly.** At 60 cases × 3 runs with 20 labels per version, CalibraGate refuses to pass
+most harmless changes, because that little evidence cannot rule out a 5-point drop. `docs/gatebench.md` ("How big must
+a test set be?") now says what it takes: grade with code where possible, buy labels before repeats, and pick a
+tolerance the design can resolve.

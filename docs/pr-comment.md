@@ -67,4 +67,4 @@ Cases: 8 regressed · 1 improved · 17 flaky · 1 fail on both.
 
 </details>
 
-<sub>calibragate 0.4.0 · exit 1 · grader `ca5277d9d59e` · runs `d78af0cfe98b` → `736fe786891f` · record `01KDEMORECORD0000000000000`</sub>
+<sub>calibragate 0.4.1 · exit 1 · grader `ca5277d9d59e` · runs `d78af0cfe98b` → `736fe786891f` · record `01KDEMORECORD0000000000000`</sub>

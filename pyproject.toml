@@ -47,7 +47,8 @@ Issues = "https://github.com/Micky659/calibragate/issues"
 [project.optional-dependencies]
 anthropic = ["anthropic>=2.20"]
 sign = ["sigstore>=3"]
-dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "types-PyYAML", "build>=1.2", "twine>=6", "jsonschema>=4.20", "openai>=1.60", "anthropic>=2.20"]
+inspect = ["zstandard>=0.22"]   # Inspect AI .eval logs are Zstandard ZIPs
+dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10", "types-PyYAML", "build>=1.2", "twine>=6", "jsonschema>=4.20", "openai>=1.60", "anthropic>=2.20", "zstandard>=0.22", "opentelemetry-sdk>=1.27"]
 
 [project.scripts]
 calibragate = "calibragate.cli:main"

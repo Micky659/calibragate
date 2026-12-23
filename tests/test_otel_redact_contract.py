@@ -160,3 +160,41 @@ def test_tool_usage_shift_flags_a_dropped_tool_and_labels_stay_distinct():
     a, b = RunSet(label="x"), RunSet(label="x")
     _distinct_labels(a, b)
     assert (a.label, b.label) == ("base", "candidate")
+
+
+def test_real_pydantic_ai_export_keeps_question_answer_and_steps():
+    """A real OTLP export (PydanticAI 2.83 on deepseek-flash, one tool call). Its root span has no gen_ai messages, and
+    the tool result travels as a `user` message; both used to be misread, and an empty answer grades as a failure."""
+    from pathlib import Path
+
+    t, = RunSet.load(Path(__file__).parent / "fixtures" / "pydantic_ai_otlp.json").traces
+    assert t.input == "Price 80 EUR, delivered 3 days late. How much do I get back?"
+    assert t.output_text == "You get back 4.80 EUR."
+    root = "invoke_agent:refund_agent#0"
+    assert list(t.addresses()) == [root, f"{root}/chat:refund_agent#0", f"{root}/execute_tool:late_refund#0",
+                                   f"{root}/chat:refund_agent#1"]
+    assert t.tokens == (849, 112) and t.tool_calls()[0].output == "4.8"
+
+
+def test_answer_is_borrowed_from_the_last_model_call_when_the_root_has_none():
+    import json
+    from pathlib import Path
+
+    from calibragate.otel import import_otlp
+
+    doc = json.loads((Path(__file__).parent / "fixtures" / "pydantic_ai_otlp.json").read_text(encoding="utf-8"))
+    for s in doc["resourceSpans"][0]["scopeSpans"][0]["spans"]:
+        s["attributes"] = [a for a in s["attributes"] if a["key"] not in ("final_result", "pydantic_ai.all_messages")]
+    t, = import_otlp(doc, "x").traces
+    assert t.output_text == "You get back 4.80 EUR." and t.input.startswith("Price 80 EUR")
+
+
+def test_live_step_attribution_uses_the_current_agent_span():
+    pytest = __import__("pytest")
+    sdk = pytest.importorskip("opentelemetry.sdk.trace")
+    from calibragate.capture import attribute_step
+
+    tracer = sdk.TracerProvider().get_tracer("pydantic-ai")
+    with tracer.start_as_current_span("chat deepseek-flash", attributes={"gen_ai.agent.name": "refund_agent"}):
+        step = attribute_step()
+    assert step["calibragate.step"] == "refund_agent" and step["calibragate.step.source"] == "otel"

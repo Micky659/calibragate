@@ -1,13 +1,13 @@
 {
  "gvr_version": "0",
  "$schema": "https://github.com/Micky659/calibragate/blob/master/schemas/gvr-v0.schema.json",
- "id": "01KDVDNA00EV5RPV4B98RZ9JVM",
+ "id": "01KDVDNA00QCCB5C3ZG3EHDQ2W",
  "kind": "demo",
  "created_at": "2026-01-01T00:00:00Z",
  "system": "conformance-kit/example",
  "producer": {
   "name": "calibragate",
-  "version": "0.3.0",
+  "version": "0.4.1",
   "uri": "https://github.com/Micky659/calibragate"
  },
  "assurance_level": "AAL-0",
@@ -24,7 +24,7 @@
  },
  "protocol": {
   "digest": "sha256:78845bb5df815be262358773f7910aaf64c89cc2cb967de8de58bcbc5094e34c",
-  "source": "C:\\Users\\aksha\\AppData\\Local\\Temp\\tmpp5x2ofpp\\demo\\evals\\gate.toml",
+  "source": "gate.toml",
   "read_from": "working tree",
   "changed_in_this_change": false,
   "reasons": [],
@@ -174,7 +174,7 @@
   }
  },
  "reproducibility": {
-  "tool": "calibragate 0.3.0",
+  "tool": "calibragate 0.4.1",
   "python": "3.12.6",
   "platform": "win32",
   "base_run_id": "d78af0cfe98b",
@@ -328,7 +328,7 @@
   "canonicalization": "RFC 8785 (JCS)",
   "algorithm": "sha256",
   "previous_record_digest": null,
-  "digest": "sha256:1640858bdfc72f5b697e3dcced65bdcea7f0ac6a9bf6aab6d3bb387b7a65a5d6",
+  "digest": "sha256:f2c566991afb9e55f9d49a74f67c5b0ffc4071b1e4c342c2ecbbbf3d7c34f029",
   "signatures": []
  }
 }

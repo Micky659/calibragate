@@ -19,6 +19,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,8 @@ def records(directory: str | Path, system: str | None = None) -> list[dict[str, 
         return []
     recs: list[dict[str, Any]] = []
     for p in sorted(d.glob("*.json")):
+        if p.name.endswith(".sigstore.json"):  # a signature, not a record
+            continue
         try:
             r = read_json(p)
         except ValueError:
@@ -155,9 +158,10 @@ def event(directory: str | Path, kind: str, system: str, body: dict[str, Any], a
     return rec, path
 
 
-def verify(directory: str | Path) -> list[str]:
+def verify(directory: str | Path, identity: str | None = None) -> list[str]:
     """Problems: an edited record, a broken or forked chain, a verdict that names labels recorded after it, or a
-    signature bundle that does not match its record."""
+    signature that does not verify: by `identity` (a workflow, as it appears in the certificate), or by any workflow of
+    the repository the record names. Signatures are skipped when the sigstore client is missing (`unchecked`)."""
     from .gvr import verify as verify_record
 
     problems: list[str] = []
@@ -178,9 +182,16 @@ def verify(directory: str | Path) -> list[str]:
             problems.append(f"{rid}: uses label batch {used[:19]}… that is not recorded before it")
         path = Path(str(r.get("_path", "")))
         bundle = path.with_suffix(".sigstore.json")
-        if bundle.exists() and not verify_signature(path, bundle):
-            problems.append(f"{rid}: signature bundle does not verify")
+        if bundle.exists() and verify_signature(path, bundle, identity, repository=s) is False:
+            problems.append(f"{rid}: the signature does not verify for {identity or 'a workflow of ' + s}")
     return problems
+
+
+def signatures(directory: str | Path) -> tuple[int, str | None]:
+    """How many signature bundles there are, and why they cannot be checked here (None if they can)."""
+    n = len(list(Path(directory).glob("*.sigstore.json")))
+    has = shutil.which("sigstore") or _has_module("sigstore")
+    return n, None if has or not n else "the sigstore client is not installed: pip install 'calibragate[sign]'"
 
 
 # ------------------------------------------------------------------------------------------------------------
@@ -258,7 +269,7 @@ def _has_module(name: str) -> bool:
 
 def _sigstore_cmd() -> list[str]:
     exe = shutil.which("sigstore")
-    return [exe] if exe else ["python", "-m", "sigstore"]
+    return [exe] if exe else [sys.executable, "-m", "sigstore"]
 
 
 def sign_file(path: str | Path, mode: str = "sigstore") -> dict[str, Any] | None:
@@ -268,21 +279,35 @@ def sign_file(path: str | Path, mode: str = "sigstore") -> dict[str, Any] | None
         raise ValueError("the only signing mode is 'sigstore' (keyless, OIDC)")
     why = signing_available()
     if why:
+        print(f"calibragate: {Path(path).name} is not signed: {why}", file=sys.stderr)
         return None
     p = Path(path)
     bundle = p.with_suffix(".sigstore.json")
     out = subprocess.run([*_sigstore_cmd(), "sign", "--bundle", str(bundle), str(p)], capture_output=True, text=True)
     if out.returncode != 0:
+        tail = (out.stderr or out.stdout).strip().splitlines()[-1:] or ["no output"]
+        print(f"calibragate: {p.name} is not signed: sigstore failed ({tail[0][:300]})", file=sys.stderr)
         return None
     return {"type": "sigstore-bundle", "bundle": bundle.name}
 
 
-def verify_signature(path: str | Path, bundle: str | Path, identity: str | None = None,
-                     issuer: str = "https://token.actions.githubusercontent.com") -> bool:
+GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
+
+
+def verify_signature(path: str | Path, bundle: str | Path, identity: str | None = None, issuer: str = GITHUB_ISSUER,
+                     repository: str | None = None) -> bool | None:
+    """True or False, or None when it cannot be checked (no client, or no signer to check against).
+
+    With `identity` the certificate must name exactly that workflow and `issuer`; without it, any GitHub Actions
+    workflow of `repository` ("owner/name") counts. A signature that proves nothing about *who* signed is worthless,
+    so there is no third way."""
     if not (shutil.which("sigstore") or _has_module("sigstore")):
-        return True  # cannot check here; `cg verify` says so separately
-    cmd = [*_sigstore_cmd(), "verify", "github" if identity is None else "identity", "--bundle", str(bundle)]
+        return None
     if identity:
-        cmd += ["--cert-identity", identity, "--cert-oidc-issuer", issuer]
-    cmd.append(str(path))
+        who = ["identity", "--cert-identity", identity, "--cert-oidc-issuer", issuer]
+    elif repository and repository.count("/") == 1:
+        who = ["github", "--repository", repository]
+    else:
+        return None
+    cmd = [*_sigstore_cmd(), "verify", *who, "--bundle", str(bundle), str(path)]
     return subprocess.run(cmd, capture_output=True, text=True).returncode == 0

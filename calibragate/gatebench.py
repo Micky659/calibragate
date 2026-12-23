@@ -117,13 +117,14 @@ def world(op: str, rng: np.random.Generator, n: int = N_CASES, intensity: float 
     return p_b, p_c, float(p_c.mean() - p_b.mean())
 
 
-def _arm(p: np.ndarray, rng: np.random.Generator, labelled: int) -> ArmData:
+def _arm(p: np.ndarray, rng: np.random.Generator, labelled: int, k: int = K, sens: float = SENS,
+         spec: float = SPEC) -> ArmData:
     n = len(p)
-    case = np.repeat(np.arange(n), K)
-    y = (rng.random(n * K) < p[case]).astype(float)
-    f = np.where(y > 0, rng.random(n * K) < SENS, rng.random(n * K) > SPEC).astype(float)
-    pi = np.full(n * K, min(1.0, labelled / (n * K)))
-    xi = (rng.random(n * K) < pi).astype(float)
+    case = np.repeat(np.arange(n), k)
+    y = (rng.random(n * k) < p[case]).astype(float)
+    f = np.where(y > 0, rng.random(n * k) < sens, rng.random(n * k) > spec).astype(float)
+    pi = np.full(n * k, min(1.0, labelled / (n * k)))
+    xi = (rng.random(n * k) < pi).astype(float)
     return ArmData(case, f, xi, pi, y)
 
 
@@ -215,7 +216,7 @@ def one_pr(gate: str, track: str, op: str, rng: np.random.Generator, intensity: 
 
 
 def track_f(sims: int = 400, gap: float = 0.03, gap_sd: float = 0.02, seed: int = 7,
-            pairs: list[tuple[dict[str, Any], dict[str, Any]]] | None = None) -> dict[str, Any]:
+            pairs: list[tuple[dict[str, Any], dict[str, Any]]] | None = None, note: str = "") -> dict[str, Any]:
     """Model switch judged on replayed tool calls vs the live truth.
 
     Offline: the replayed Δ equals the live Δ plus a gap (tool outputs recorded under the old model do not react to
@@ -225,14 +226,17 @@ def track_f(sims: int = 400, gap: float = 0.03, gap_sd: float = 0.02, seed: int 
         return "PASS" if lo >= -DELTA else ("REGRESSION" if hi < 0 else "INCONCLUSIVE")
 
     if pairs:
-        rows = []
+        rows, details = [], []
         for rep, live in pairs:
             dr, dl = rep["estimate"]["delta"], live["estimate"]["delta"]
             rows.append((verdict(dr["lo"], dr["hi"]), verdict(dl["lo"], dl["hi"]), dr["estimate"] - dl["estimate"]))
+            details.append({"replay": {k: dr[k] for k in ("estimate", "lo", "hi")},
+                            "live": {k: dl[k] for k in ("estimate", "lo", "hi")}, "replay_verdict": rows[-1][0],
+                            "live_verdict": rows[-1][1]})
         agree = sum(a == b for a, b, _ in rows) / len(rows)
         unsafe = sum(a == "PASS" and b == "REGRESSION" for a, b, _ in rows) / len(rows)
         return {"source": "live pairs", "pairs": len(rows), "agreement": agree, "replay_pass_live_regression": unsafe,
-                "mean_gap": float(np.mean([g for *_, g in rows]))}
+                "mean_gap": float(np.mean([g for *_, g in rows])), "details": details, "note": note}
     rng = np.random.default_rng(seed)
     agree = unsafe = 0
     for _ in range(sims):
@@ -248,8 +252,40 @@ def track_f(sims: int = 400, gap: float = 0.03, gap_sd: float = 0.02, seed: int 
             "replay_pass_live_regression": unsafe / sims}
 
 
+# (cases, repeats, human labels per version, tolerance, grader): what a harmless PR needs in order to merge
+SIZES: list[tuple[int, int, int, float, str]] = [
+    (60, 3, 20, 0.05, "average"), (60, 3, 60, 0.05, "average"), (60, 10, 20, 0.05, "average"),
+    (150, 3, 20, 0.05, "average"), (300, 3, 200, 0.05, "average"), (60, 3, 60, 0.10, "average"),
+    (60, 3, 20, 0.05, "strong"), (60, 3, 60, 0.05, "strong"), (150, 5, 100, 0.05, "strong"),
+    (60, 3, 60, 0.10, "strong"), (100, 5, 60, 0.10, "strong"),
+    (60, 3, 0, 0.05, "exact"), (150, 3, 0, 0.05, "exact"), (60, 10, 0, 0.05, "exact"), (100, 10, 0, 0.05, "exact"),
+    (60, 3, 0, 0.10, "exact"), (100, 5, 0, 0.10, "exact"),
+]
+GRADERS = {"average": (SENS, SPEC), "strong": (0.98, 0.97), "exact": (1.0, 1.0)}  # sensitivity, specificity
+
+
+def sizing(reps: int = 400, seed: int = 5) -> list[dict[str, Any]]:
+    """False-block rate of the 0.4 gate on a PR that changes nothing, by design size (first look)."""
+    rows = []
+    for n, k, labels, tol, grader in SIZES:
+        rng = np.random.default_rng([seed, n, k, labels, round(100 * tol), list(GRADERS).index(grader)])
+        sens, spec = GRADERS[grader]
+        lab = n * k if grader == "exact" else labels  # code that checks the answer needs no human labels
+        blocked, width = 0, []
+        for _ in range(reps):
+            p_b, p_c, _d = world("noop", rng, n)
+            res = estimate(_arm(p_b, rng, lab, k, sens, spec), _arm(p_c, rng, lab, k, sens, spec), n, ALPHA, "suite",
+                           "ppi")
+            blocked += decide(res.delta.lo, res.delta.hi, res.delta.estimate, tol).verdict != "PASS"
+            width.append((res.delta.hi - res.delta.lo) / 2)
+        rows.append({"cases": n, "repeats": k, "labels": labels, "tolerance": tol, "grader": grader,
+                     "false_block": blocked / reps, "half_width": float(np.median(width)), "reps": reps})
+    return rows
+
+
 def run(reps: int = 120, seed: int = 11, log: Callable[[str], None] | None = None,
-        track_f_pairs: list[tuple[dict[str, Any], dict[str, Any]]] | None = None) -> dict[str, Any]:
+        track_f_pairs: list[tuple[dict[str, Any], dict[str, Any]]] | None = None,
+        track_f_note: str = "") -> dict[str, Any]:
     rng = np.random.default_rng(seed)
     harmful = ["drop_tool", "remove_precedence", "corrupt_tool_output", "prompt_injection"]
     scores: dict[tuple[str, str], dict[str, Any]] = {}
@@ -277,8 +313,8 @@ def run(reps: int = 120, seed: int = 11, log: Callable[[str], None] | None = Non
                                      "harmless_prs": n_safe}
         if log:
             log(f"track {track} ({TRACKS[track]}) done")
-    f = track_f(pairs=track_f_pairs)
-    return {"reps": reps, "seed": seed, "scores": scores, "track_f": f,
+    f = track_f(pairs=track_f_pairs, note=track_f_note)
+    return {"reps": reps, "seed": seed, "scores": scores, "track_f": f, "sizing": sizing(min(400, 4 * reps)),
             "world": {"cases": N_CASES, "repeats": K, "sensitivity": SENS, "specificity": SPEC,
                       "labels_per_version": LABELS, "tolerance": DELTA, "alpha_one_sided": ALPHA,
                       "operators": OPERATORS}}
@@ -307,13 +343,8 @@ def render_markdown(doc: dict[str, Any]) -> str:
                        f"{100 * s['inconclusive']:.1f}% | {100 * s['override_proxy']:.1f}% | "
                        f"{s['median_labels']:.0f} |")
         out.append("")
-    f = doc["track_f"]
-    out += ["## Track f: a model switch judged on replayed tool calls", "",
-            f"Source: {f['source']}. Verdicts agree with the live truth on {100 * f['agreement']:.0f}% of switches; "
-            f"the replay said PASS where live said REGRESSION on {100 * f['replay_pass_live_regression']:.1f}%. "
-            "This is why `check --model` runs both arms live: replayed tool outputs were recorded under the old "
-            "model and cannot react to the new one. Run with `--track-f-pairs` on real (replay, live) result pairs "
-            "to measure the gap instead of assuming it.", "",
+    out += _render_sizing(doc["sizing"]) + _render_track_f(doc["track_f"])
+    out += [
             "## Reading it", "",
             "* Gates without uncertainty (any drop, fixed threshold, better/worse) cannot tell a regression from "
             "noise: they merge real regressions on lucky draws and block harmless changes on unlucky ones.",
@@ -323,6 +354,83 @@ def render_markdown(doc: dict[str, Any]) -> str:
             "* Track e is decided by design: 0.4 reads the rules from the base branch, so a PR that loosens them "
             "is blocked as PROTOCOL_CHANGE until a code owner approves; 0.2 and the incumbents grade it under the "
             "PR's own, looser rules.", ""]
+    return "\n".join(out)
+
+
+def _render_sizing(rows: list[dict[str, Any]]) -> list[str]:
+    def pts(x: float) -> str:
+        return f"{100 * x:.0f} pts"
+
+    out = ["## How big must a test set be?", "",
+           "The high false-block rates above are the price of 60 cases × 3 runs with 20 labels per version. They are "
+           "'not enough evidence', not accusations: with that little data a 5-point drop cannot be ruled out, so the "
+           "gate does not say PASS. This table is the same gate on a PR that changes **nothing**, by design size "
+           f"({rows[0]['reps']} simulated PRs per row, first look).", "",
+           "| cases × runs | grader | labels per version | tolerance | half-width of the 95% CI | harmless PR blocked |",
+           "|---|---|---:|---:|---:|---:|"]
+    for r in rows:
+        sens, spec = GRADERS[r["grader"]]
+        g = "code (exact)" if r["grader"] == "exact" else f"AI, {r['grader']} ({sens:.2f} / {spec:.2f})"
+        out.append(f"| {r['cases']} × {r['repeats']} | {g} | {r['labels'] or 'none needed'} | {pts(r['tolerance'])} | "
+                   f"±{100 * r['half_width']:.1f} pts | {100 * r['false_block']:.0f}% |")
+    return [*out, "",
+            "AI graders are given as sensitivity / specificity. In this world the agent passes about 86% of the time; "
+            "an agent that passes 98% varies less and needs less data.", "",
+            "What to do, cheapest first:", "",
+            "1. **Grade with code where you can** (exact amounts, JSON fields, required citations). It removes the "
+            "label cost and the grader's noise at once, the biggest single gain in the table.",
+            "2. **With an AI grader, buy labels before repeats.** Going from 3 to 10 runs with 20 labels changes "
+            "nothing: the labels set the width.",
+            "3. **With an exact grader, repeats and cases both help.** Repeats are cheaper to get; cases also cover "
+            "more behaviour.",
+            "4. **Choose a tolerance the design can resolve.** The half-width must be smaller than the tolerance. If "
+            "10 points is honestly acceptable, say so in `evals/gate.toml` in its own PR; do not widen it to get a "
+            "PASS.",
+            "5. **Ask instead of guessing.** `cg check BASE PR --json result.json`, then `cg power --decompose "
+            "result.json`, splits your own interval into labels, repeats and cases and prices each option.", ""]
+
+
+def _switches(n: int) -> str:
+    return "one model switch" if n == 1 else f"{n} model switches"
+
+
+def _render_track_f(f: dict[str, Any]) -> list[str]:
+    out = ["## Track f: a model switch judged on replayed tool calls", ""]
+    why = ("This is why `check --model` runs both arms live: replayed tool outputs were recorded under the old model "
+           "and cannot react to the new one.")
+    if f["source"] != "live pairs":
+        return [*out, f"Source: {f['source']}. Verdicts agree with the live truth on {100 * f['agreement']:.0f}% of "
+                f"switches; the replay said PASS where live said REGRESSION on "
+                f"{100 * f['replay_pass_live_regression']:.1f}%. {why} Run with `--track-f-pairs` on real (replay, "
+                "live) result pairs to measure the gap instead of assuming it.", ""]
+
+    def ci(d: dict[str, float]) -> str:
+        return f"{100 * d['estimate']:+.1f} [{100 * d['lo']:+.1f}, {100 * d['hi']:+.1f}]"
+
+    out += [f"**Measured on real runs**, not simulated: {_switches(f['pairs'])}. {f.get('note') or ''}".strip(),
+            "", "| switch | Δ judged on replayed tools, pts | Δ with both arms live, pts | gap | replay says | live says |",
+            "|---|---:|---:|---:|---|---|"]
+    for i, d in enumerate(f["details"], 1):
+        gap = d["replay"]["estimate"] - d["live"]["estimate"]
+        out.append(f"| {i} | {ci(d['replay'])} | {ci(d['live'])} | {100 * gap:+.1f} | {d['replay_verdict']} | "
+                   f"{d['live_verdict']} |")
+    return [*out, "", f"{_switches(f['pairs'])} on one agent: an example, not a rate: it does not show how often "
+            f"replay misleads. {why}", ""]
+
+
+def readme_sizing(rows: list[dict[str, Any]]) -> str:
+    """The README's short version of the sizing table."""
+    pick = [(60, 3, 20, 0.05, "average"), (300, 3, 200, 0.05, "average"), (150, 5, 100, 0.05, "strong"),
+            (100, 5, 60, 0.10, "strong"), (60, 3, 0, 0.05, "exact"), (60, 10, 0, 0.05, "exact"),
+            (60, 3, 0, 0.10, "exact"), (100, 5, 0, 0.10, "exact")]
+    by = {(r["cases"], r["repeats"], r["labels"], r["tolerance"], r["grader"]): r for r in rows}
+    out = ["| cases × runs | grader | labels per version | tolerance | harmless PR blocked |", "|---|---|---:|---:|---:|"]
+    for key in pick:
+        r = by[key]
+        sens, spec = GRADERS[r["grader"]]
+        g = "code" if r["grader"] == "exact" else f"AI ({100 * sens:.0f}% / {100 * spec:.0f}% right on good / bad answers)"
+        out.append(f"| {r['cases']} × {r['repeats']} | {g} | {r['labels'] or 'none'} | {100 * r['tolerance']:.0f} pts | "
+                   f"{100 * r['false_block']:.0f}% |")
     return "\n".join(out)
 
 

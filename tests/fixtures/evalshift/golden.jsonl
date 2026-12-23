@@ -1,0 +1,3 @@
+{"id": "late-3d", "inputs": {"input": "Price 80 EUR, 3 days late, 2% refund per late day. Refund in EUR? Number only."}, "expected": {"answer": "4.8"}, "tools": []}
+{"id": "late-10d", "inputs": {"input": "Price 50 EUR, 10 days late, 2% refund per late day. Refund in EUR? Number only."}, "expected": {"answer": "10"}, "tools": []}
+{"id": "colour", "inputs": {"input": "Reply with exactly one word, in lower case: BLUE"}, "expected": {"answer": "blue"}, "tools": []}

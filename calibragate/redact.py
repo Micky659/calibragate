@@ -2,11 +2,15 @@
 
 Replacement is deterministic (`<EMAIL:3f2a9c>`): the same value always maps to the same token, so
 replay keys, tool-argument hashes and diffs stay stable after redaction.
+
+JSON (a response body, tool arguments, a server-sent event) is redacted value by value, never as raw text: a Unix
+timestamp looks like a phone number, and replacing it inside the raw text would leave JSON that no client can parse.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,6 +34,8 @@ BUILTIN: dict[str, str] = {
     "PHONE": r"(?<![\w+])(?<!\d[\s.\-])(?:\+\d{1,3}[\s.\-]?)?(?:\(\d{2,5}\)|\d{2,5})[\s.\-]?\d{3,4}[\s.\-]?\d{3,4}(?![\w])(?![\s.\-]?\d)",
     "IPV4": r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b",
 }
+TOKEN = re.compile(r"<[A-Z0-9_]+:[0-9a-f]{6}>")
+SSE_DATA = re.compile(r"^(data:\s*)([\[{].*?)(\r?)$", re.M)
 SECRET_KEYS = re.compile(r"(?i)(api[_-]?key|secret|token|password|passwd|authorization|cookie)")
 
 
@@ -61,7 +67,31 @@ class Redactor:
         digest = hashlib.sha256((self.salt + value).encode()).hexdigest()[:6]
         return f"<{kind}:{digest}>"
 
+    def _json(self, s: str) -> str | None:
+        """`s` with its JSON string values redacted, or None if `s` is not a JSON object or array."""
+        if s.lstrip()[:1] not in ("{", "["):
+            return None
+        try:
+            doc = json.loads(s)
+        except (ValueError, RecursionError):
+            return None
+        clean = self.value(doc)
+        return s if clean == doc else json.dumps(clean, ensure_ascii=False, separators=(",", ":"))
+
     def text(self, s: str) -> str:
+        as_json = self._json(s)
+        if as_json is not None:
+            return as_json
+        if "data:" in s and SSE_DATA.search(s):
+            return "\n".join(self._sse_line(line) for line in s.split("\n"))
+        return self._plain(s)
+
+    def _sse_line(self, line: str) -> str:
+        m = SSE_DATA.match(line)
+        body = self._json(m.group(2)) if m else None
+        return self._plain(line) if m is None or body is None else m.group(1) + body + m.group(3)
+
+    def _plain(self, s: str) -> str:
         for kind, rx in self._compiled:
             def repl(m: re.Match[str], kind: str = kind) -> str:
                 value = m.group(0)
@@ -76,7 +106,7 @@ class Redactor:
 
     def value(self, v: Any, key: str = "") -> Any:
         if isinstance(v, str):
-            if key and SECRET_KEYS.search(key) and v:
+            if key and SECRET_KEYS.search(key) and v and not TOKEN.fullmatch(v):
                 return self._token("SECRET", v)
             return self.text(v)
         if isinstance(v, list):

@@ -16,7 +16,7 @@ import platform
 import sys
 import time
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 GVR_VERSION = "0"
@@ -102,6 +102,18 @@ def subject_from_env(result: dict[str, Any]) -> dict[str, Any]:
             "base_run": result["base"]["run_id"], "cand_run": result["cand"]["run_id"]}
 
 
+def _portable(arg: Any) -> Any:
+    """An absolute path as seen from the working directory, or just its name: records are permanent and often public,
+    and a home directory names a person."""
+    text = str(arg)
+    if not isinstance(arg, str) or not (PurePosixPath(text).is_absolute() or PureWindowsPath(text).is_absolute()):
+        return arg
+    try:
+        return Path(text).resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except (OSError, ValueError):
+        return PureWindowsPath(text).name if PureWindowsPath(text).is_absolute() else PurePosixPath(text).name
+
+
 def build_record(result: dict[str, Any], kind: str = "pull_request", previous: str | None = None,
                  command: list[str] | None = None, system: str | None = None,
                  labels_batch: str | None = None) -> dict[str, Any]:
@@ -131,7 +143,7 @@ def build_record(result: dict[str, Any], kind: str = "pull_request", previous: s
                      "uri": "https://github.com/Micky659/calibragate"},
         "assurance_level": "",
         "subject": subject,
-        "protocol": {"digest": proto["digest"], "source": proto["source"], "read_from": proto["read_from"],
+        "protocol": {"digest": proto["digest"], "source": _portable(proto["source"]), "read_from": proto["read_from"],
                      "changed_in_this_change": changed, "reasons": proto["reasons"],
                      "profile": result.get("profile"),
                      "codeowners": (result.get("context") or {}).get("codeowners")},
@@ -187,7 +199,7 @@ def build_record(result: dict[str, Any], kind: str = "pull_request", previous: s
                             "python": platform.python_version(), "platform": sys.platform,
                             "base_run_id": result["base"]["run_id"], "cand_run_id": result["cand"]["run_id"],
                             "grader_fingerprint": judge["fingerprint"], "protocol_digest": proto["digest"],
-                            "command": command},
+                            "command": [_portable(c) for c in command] if command else command},
         "oversight": result.get("oversight") or {},
         "compliance_refs": assurance.compliance_refs(),
         "integrity": {"canonicalization": "RFC 8785 (JCS)", "algorithm": "sha256",
@@ -252,11 +264,11 @@ def append(directory: str | Path, record: dict[str, Any], sign: str | None = Non
     return path
 
 
-def verify_ledger(directory: str | Path) -> list[str]:
+def verify_ledger(directory: str | Path, identity: str | None = None) -> list[str]:
     """Problems found: an edited record, a broken chain, labels recorded after the verdict that used them."""
     from . import ledger
 
-    return ledger.verify(directory)
+    return ledger.verify(directory, identity)
 
 
 # ------------------------------------------------------------------------------------------------------------

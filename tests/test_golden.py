@@ -85,3 +85,50 @@ def test_model_check_refuses_replay_and_gates_spend(tmp_path: Path, monkeypatch)
 
 def test_expert_commands_live_under_x():
     assert main(["x", "power", "--base", "0.9", "--drop", "0.1"]) == 0
+
+
+AGENT = '''
+import os
+from calibragate import sdk as cg
+
+FIXED = os.environ.get("AGENT_MODEL", "small-1")
+
+
+def reads_once(x):
+    return ask(FIXED, x)
+
+
+def reads_each_call(x):
+    return ask(os.environ["AGENT_MODEL"], x)
+
+
+def ask(model, x):
+    @cg.llm(model=model, provider="test", step="answer")
+    def call(messages):
+        return "good"
+    return call([{"role": "user", "content": x}])
+
+
+def grade(input, output, expected):
+    return output == "good"
+'''
+
+
+def test_model_check_refuses_a_switch_that_does_not_happen(tmp_path, monkeypatch, capsys):
+    """An agent that reads its model at import runs the old model in both arms: that must not earn a certificate."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENT_MODEL", "small-1")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "switchy_agent.py").write_text(AGENT, encoding="utf-8")
+    (tmp_path / "cases.jsonl").write_text("\n".join(json.dumps({"id": f"c{i}", "input": f"q{i}"}) for i in range(8)),
+                                          encoding="utf-8")
+    (tmp_path / "gate.toml").write_text('[grader]\ntype = "python"\nfunction = "switchy_agent:grade"\n', encoding="utf-8")
+    common = ["check", "--model", "small-1-mini", "--cases", "cases.jsonl", "--config", "gate.toml", "--repeats", "1",
+              "--yes", "--out", "mig", "--model-env", "AGENT_MODEL"]
+    assert main([*common, "--agent", "switchy_agent:reads_once"]) == 64
+    err = " ".join("".join(capsys.readouterr()).split())
+    assert "still called small-1." in err and not (tmp_path / "mig").exists()
+    code = main([*common, "--agent", "switchy_agent:reads_each_call", "--json", "out/r.json", "--md", "out/c.md"])
+    assert code in (0, 2, 10), "".join(capsys.readouterr())
+    assert json.loads((tmp_path / "out" / "r.json").read_text(encoding="utf-8"))["verdict"]
+    assert (tmp_path / "mig" / "result.json").exists() and (tmp_path / "out" / "c.md").exists()

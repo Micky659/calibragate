@@ -174,6 +174,10 @@ def request_key(method: str, url: str, body: bytes | str | None, ignore: Iterabl
         parsed: Any = json.loads(raw) if raw else None
     except json.JSONDecodeError:
         parsed = raw
+    if _CONFIG.redact:  # replay feeds back redacted replies, so the key must not depend on what redaction removes
+        from .redact import Redactor
+
+        parsed = Redactor().value(parsed)
     doc = {"method": method.upper(), "host": (u.hostname or "").lower(), "path": u.path,
            "body": normalise_body(parsed, ignore)}
     return "sha256:" + hashlib.sha256(jcs(doc).encode("utf-8")).hexdigest()
@@ -289,6 +293,17 @@ def attribute_step() -> dict[str, Any]:
 # ----------------------------------------------------------------------------------------------------------------
 # Response bodies: chunk storage and parsing
 # ----------------------------------------------------------------------------------------------------------------
+def whole_chunks(chunks: list[bytes], ctype: str) -> list[bytes]:
+    """The body cut where it can be cut safely: one chunk per server-sent event, or one for the whole body. The
+    network splits bodies anywhere, and half a JSON document can be neither redacted nor checked."""
+    body = b"".join(chunks)
+    if not body or not _utf8(body):
+        return chunks
+    if "event-stream" not in ctype:
+        return [body]
+    return [p for p in re.split(rb"(?<=\n\n)|(?<=\r\n\r\n)", body) if p]
+
+
 def encode_chunks(chunks: list[bytes]) -> list[str]:
     out = []
     for c in chunks:
@@ -418,10 +433,10 @@ def _finish_span(session: Any, span: Span, status: int, headers: dict[str, str],
     a[HTTP] = {**a.get(HTTP, {}), "status": status, "content_type": ctype}
     a[SOURCE] = source
     a[REPLAY] = "recorded" if source == "replay" else "live"
-    stored = chunks
+    stored = whole_chunks(chunks, ctype) if source == "live" else chunks
     red = _redactor() if source == "live" else None
     if red is not None:
-        stored = [red.text(c.decode("utf-8")).encode("utf-8") if _utf8(c) else c for c in chunks]
+        stored = [red.text(c.decode("utf-8")).encode("utf-8") if _utf8(c) else c for c in stored]
     a[CHUNKS] = encode_chunks(stored)
     if a.get(OP) == "chat":
         p = parse_response(text, ctype)

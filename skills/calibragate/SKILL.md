@@ -12,12 +12,12 @@ not to make it green.
 ## Read the verdict
 
 Run `calibragate check BASE.jsonl PR.jsonl` locally, or read the PR comment. If the MCP server is configured
-(`calibragate mcp result.json`), call `gate_verdict` first, then `gate_cases` / `gate_case` for detail.
+(`calibragate mcp --result result.json`), call `check_change` first, then `explain` with a `case_id` for detail.
 
 | exit | outcome | what to do |
 |---:|---|---|
 | 0 | PASS | done |
-| 1 | REGRESSION | fix the change; `gate_case` shows the first diverging step and the blame |
+| 1 | REGRESSION | fix the change; `explain` shows the first diverging step and the blame |
 | 2 | NOT_ENOUGH_EVIDENCE | do the `next_action` (more repeats, labels or cases); re-running the same job changes nothing |
 | 3 | JUDGE_UNTRUSTED | a human must grade answers (`calibragate label BASE PR`); you cannot do this for them |
 | 4 | STALE | re-record: `calibragate record <agent> --cases <cases> --out evals/runs/pr.jsonl`, commit it |

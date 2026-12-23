@@ -1,6 +1,6 @@
 """CalibraGate: statistically honest CI gates for AI agents."""
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 from .sdk import (  # noqa: E402
     CassetteMiss,

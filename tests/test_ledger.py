@@ -199,3 +199,66 @@ def test_mcp_warns_from_ten_queries_on_a_branch(demo, tmp_path):
     assert not replies[8]["result"]["structuredContent"]["query_warning"]
     last = replies[9]["result"]
     assert last["structuredContent"]["query_warning"] and "10 verdict queries" in last["content"][0]["text"]
+
+
+def test_signatures_are_not_records_and_are_checked_against_a_signer(tmp_path, monkeypatch, capsys):
+    """Found with the real sigstore 4.6 client: `verify github` without a repository is a usage error, so every signed
+    record counted as forged; and the bundles were read as ledger records."""
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    def fake_run(cmd, **k):
+        calls.append(cmd)
+        if "sign" in cmd:
+            open(cmd[cmd.index("--bundle") + 1], "w").write("{}")
+        return Done()
+
+    monkeypatch.setattr(ledger, "_has_module", lambda n: True)
+    monkeypatch.setattr(ledger.shutil, "which", lambda n: None)
+    monkeypatch.setattr(ledger.subprocess, "run", fake_run)
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://example.invalid")
+    for n in (1, 2):
+        ledger.event(tmp_path, "oversight.override", "owner/repo", {"n": n}, sign="sigstore")
+    assert len(list(tmp_path.glob("*.sigstore.json"))) == 2 and len(ledger.records(tmp_path)) == 2
+    calls.clear()
+    assert ledger.verify(tmp_path) == []
+    assert calls[0][calls[0].index("verify"):][:4] == ["verify", "github", "--repository", "owner/repo"]
+    calls.clear()
+    who = "https://github.com/owner/repo/.github/workflows/gate.yml@refs/pull/7/merge"
+    assert ledger.verify(tmp_path, who) == []
+    assert calls[0][calls[0].index("--cert-identity") + 1] == who
+    assert calls[0][calls[0].index("--cert-oidc-issuer") + 1] == "https://token.actions.githubusercontent.com"
+    Done.returncode = 1
+    assert len(ledger.verify(tmp_path)) == 2
+    monkeypatch.setattr(ledger, "_has_module", lambda n: False)
+    from calibragate.cli import main
+
+    capsys.readouterr()
+    assert main(["verify", str(tmp_path)]) == 0
+    assert "2 signature(s) not checked" in " ".join("".join(capsys.readouterr()).split())  # said, not assumed
+
+
+def test_agent_query_count_reaches_the_record_and_the_comment(tmp_path):
+    """`check --agent-queries 12` used to crash while writing the comment (found by running the Action's script)."""
+    base = synth.run("base", {f"c{i}": [True, True] for i in range(12)}).save(tmp_path / "b.jsonl")
+    cand = synth.run("cand", {f"c{i}": [True, True] for i in range(12)}).save(tmp_path / "c.jsonl")
+    cfg = tmp_path / "gate.toml"
+    cfg.write_text('[grader]\ntype = "python"\nfunction = "tests.synth:grade"\n', encoding="utf-8")
+    md, rec = tmp_path / "s.md", tmp_path / "g.json"
+    assert main(["check", str(base), str(cand), "--config", str(cfg), "--agent-queries", "12", "--md", str(md),
+                 "--gvr", str(rec), "--no-fail"]) == 0
+    assert "12 times on this branch" in md.read_text(encoding="utf-8")
+    assert json.loads(rec.read_text(encoding="utf-8"))["evidence"]["agent_queries"]["count"] == 12
+
+
+def test_records_do_not_carry_home_directories(demo, tmp_path, monkeypatch):
+    _, r = demo
+    monkeypatch.chdir(tmp_path)
+    rec = gvr.build_record({**r, "protocol": {**r["protocol"], "source": str(tmp_path / "evals" / "gate.toml")}},
+                           command=["calibragate", "check", "C:\\Users\\jo\\runs\\b.jsonl", "/home/jo/c.jsonl",
+                                    str(tmp_path / "x.jsonl"), "--offline", "runs/rel.jsonl"])
+    assert rec["protocol"]["source"] == "evals/gate.toml"
+    assert rec["reproducibility"]["command"] == ["calibragate", "check", "b.jsonl", "c.jsonl", "x.jsonl", "--offline",
+                                                 "runs/rel.jsonl"]

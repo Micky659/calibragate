@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import webbrowser
 from pathlib import Path
@@ -136,7 +137,8 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if args.out:
         run.save(args.out)
     st = rep["stats"]
-    console.print(f"replayed {rep['traces']} traces · model calls from cassette {st.get('llm_recorded', 0)} · "
+    console.print(f"replayed {rep['traces']} traces · model calls from cassette "
+                  f"{st.get('llm_recorded', 0) + st.get('capture_replayed', 0)} · "
                   f"tools recorded {st.get('tool_recorded', 0)}, nearest {st.get('tool_nearest', 0)}, live "
                   f"{st.get('tool_live', 0)}")
     if args.json:
@@ -151,15 +153,33 @@ def cmd_replay(args: argparse.Namespace) -> int:
 
             Path(args.md).write_text(render_stale(rep, args.cassette, args.fix_hint, args.run_url), encoding="utf-8")
         return 4
+
+    def changed_md(rows: list[dict[str, Any]]) -> None:
+        if args.md:  # the Action posts this file; without it the comment would say "error"
+            from .report.markdown import render_stale
+
+            Path(args.md).write_text(render_stale({**rep, "stale": rows}, args.cassette, args.fix_hint, args.run_url),
+                                     encoding="utf-8")
+
     if rep.get("substituted"):
         console.print(f"[yellow]! {rep['substituted']} tool call(s) were answered with a similar recorded call "
                       "(--nearest): the replay is an approximation, not evidence[/]")
     if rep.get("legacy_llm_spans"):
         console.print(f"[dim]{rep['legacy_llm_spans']} model call(s) were recorded before code hashing (0.2): only "
                       "their request is checked; re-record to also catch module-constant edits[/]")
+    if rep.get("crashed") and not args.faults:
+        console.print(f"[red]✗ the agent crashed on replay in {len(rep['crashed'])} trace(s) that ran cleanly when "
+                      "recorded:[/]")
+        for s in rep["crashed"][:5]:
+            console.print(f"   {escape(s['case_id'])}#{s['repeat']}: {escape(s['error'][:160])}")
+        changed_md(rep["crashed"])
+        return 4
     if rep["output_changed"] and not args.faults:
         console.print(f"[yellow]! outputs changed on replay for {len(rep['output_changed'])} case(s): code outside the "
                       "recorded calls is non-deterministic or changed.[/]")
+        if args.strict:
+            changed_md([{"case_id": c, "repeat": "*", "error": "the answer differs from the recorded one"}
+                        for c in rep["output_changed"]])
         return 4 if args.strict else 0
     console.print("[green]✓ cassette is fresh: the code reproduces every recorded run[/]")
     return 0
@@ -419,6 +439,7 @@ def cmd_gatebench(args: argparse.Namespace) -> int:
             return 64
         pairs = [(read_json(files[i]), read_json(files[i + 1])) for i in range(0, len(files), 2)]
     doc = G.run(reps=20 if args.quick else args.reps, seed=args.seed, track_f_pairs=pairs,
+                track_f_note=args.track_f_note or "",
                 log=lambda m: console.print(f"  [dim]•[/] {escape(str(m))}"))
     md = G.render_markdown(doc)
     if args.out:
@@ -447,7 +468,7 @@ def cmd_queue(args: argparse.Namespace) -> int:
 def _queue(args: argparse.Namespace, client: Any) -> int:
     from . import adapters
     from .bot import draw_for_thread
-    from .labels import append_labels
+    from .labels import Label, append_labels
 
     if args.action == "push":
         from .blame import judge_all
@@ -471,9 +492,16 @@ def _queue(args: argparse.Namespace, client: Any) -> int:
     labels, other = client.pull(manifest)
     cfg = _cfg(args)
     out = args.labels or cfg.labels or "evals/labels.jsonl"
-    append_labels(out, labels)
+    got = {(lab.key, lab.run_id, lab.case_id, lab.repeat) for lab in labels}
+    pushed = [Label(key=str(m["key"]), human=None, case_id=str(m.get("case_id") or ""), repeat=int(m.get("repeat") or 0),
+                   run_id=str(m.get("run_id") or ""), pi=m.get("pi"), status="drawn", seed=m.get("seed"),
+                   note=f"via {args.to}") for m in manifest]
+    waiting = [d for d in pushed if (d.key, d.run_id, d.case_id, d.repeat) not in got]
+    append_labels(out, labels + waiting)  # unanswered draws count at the worst case, never silently dropped
+    if waiting:
+        console.print(f"{len(waiting)} drawn item(s) have no usable label yet: counted at the worst case until graded")
     console.print(f"pulled {len(labels)} label(s) for drawn items into {escape(str(out))}"
-                  + (f"; {len(other)} other label(s) in the queue kept for agreement (κ) only" if other else ""))
+                  + (f"; {len(other)} other label(s) are for agreement (κ) only" if other else ""))
     if other and args.other:
         Path(args.other).write_text(json.dumps(other, indent=1), encoding="utf-8")
     return 0
@@ -482,9 +510,23 @@ def _queue(args: argparse.Namespace, client: Any) -> int:
 def cmd_import_graded(args: argparse.Namespace) -> int:
     from . import adapters
 
+    try:
+        return _import_graded(args)
+    except adapters.AdapterError as e:
+        console.print(f"[red]bad data:[/] {escape(str(e))}")
+        return 65
+
+
+def _import_graded(args: argparse.Namespace) -> int:
+    from . import adapters
+
     run = (adapters.import_inspect(args.path, args.label, args.scorer) if args.format == "inspect"
-           else adapters.import_evalshift(args.path, args.label))
+           else adapters.import_evalshift(args.path, args.label, args.role, args.scorer))
     run.save(args.out)
+    if not any(t.root is not None and t.root.attributes.get(adapters.IMPORTED) is not None for t in run.traces):
+        console.print(f"[yellow]!![/] {len(run.traces)} sample(s) imported as {escape(args.out)}, but the source has no "
+                      "pass/fail score for them: grade them with your own grader")
+        return 0
     console.print(f"imported {len(run.traces)} graded sample(s) as {escape(args.out)}; grade them with "
                   '[bold]function = "calibragate.adapters:imported_score"[/] under [grader] (type = "python")')
     return 0
@@ -559,7 +601,7 @@ def cmd_bot(args: argparse.Namespace) -> int:
 
 def cmd_store(args: argparse.Namespace) -> int:
     from .model import RunSet
-    from .store import BranchBackend, Store, agent_fingerprint, open_backend
+    from .store import BranchBackend, Store, StoreConflict, agent_fingerprint, open_backend
 
     backend = open_backend(args.backend)
     store = Store(backend)
@@ -579,14 +621,23 @@ def cmd_store(args: argparse.Namespace) -> int:
         if not isinstance(backend, BranchBackend):
             console.print("[red]usage error:[/] push/pull apply to the branch store only")
             return 64
-        if args.action == "push":
-            backend.push(args.remote)
-        elif not backend.pull(args.remote):
-            console.print(f"[yellow]no {backend.branch} branch on {args.remote} yet[/]")
+        try:
+            if args.action == "push":
+                backend.push(args.remote)
+            elif not backend.pull(args.remote, reset=args.reset):
+                console.print(f"[yellow]no {backend.branch} branch on {args.remote} yet[/]")
+        except StoreConflict as exc:
+            console.print(f"[yellow]{escape(str(exc))}[/]: run `calibragate x store pull`, then push again")
+            return 75
         return 0
     if not args.target:
         console.print(f"[red]usage error:[/] store {args.action} needs a target")
         return 64
+    if args.action in ("ledger-get", "ledger-put"):
+        n = store.ledger_out(args.target) if args.action == "ledger-get" else store.ledger_in(args.target)
+        console.print(f"{n} ledger file(s) {'read from' if args.action == 'ledger-get' else 'added to'} the "
+                      f"{backend.name} store")
+        return 0
     if args.action == "put":
         run = RunSet.load(args.target)
         fp = args.fingerprint or agent_fingerprint(args.paths, args.models or sorted(
@@ -594,6 +645,10 @@ def cmd_store(args: argparse.Namespace) -> int:
         idx = store.put_run(run, fp)
         console.print(f"stored {sum(len(v) for v in idx['cases'].values())} runs as [bold]{fp}[/] "
                       f"in the {backend.name} store; load it with store://{fp}", soft_wrap=True)
+        if args.ref:
+            uri = f"store://{fp}?digest={idx['digest']}"
+            Path(args.ref).write_text(uri + "\n", encoding="utf-8", newline="\n")
+            console.print(f"wrote {escape(args.ref)}: commit it, and push the recording with `calibragate x store push`")
         return 0
     run = store.get_run(args.target)
     out = args.out or f"{args.target}.jsonl"
@@ -1123,12 +1178,14 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    from . import gvr
+    from . import gvr, ledger
 
     target = Path(args.path)
+    signed, unchecked = 0, None
     if target.is_dir():
-        problems = gvr.verify_ledger(target)
+        problems = gvr.verify_ledger(target, args.identity)
         n = len(gvr.ledger_records(target))
+        signed, unchecked = ledger.signatures(target)
     else:
         rec = read_json(target)
         problems = [] if gvr.verify(rec) else [f"{rec.get('id')}: digest does not match its contents"]
@@ -1137,7 +1194,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
         for p_ in problems:
             console.print(f"[red]✗[/] {escape(p_)}")
         return 65
-    console.print(f"[green]✓[/] {n} record(s) verified")
+    console.print(f"[green]✓[/] {n} record(s) verified" + (f", {signed} signature(s)" if signed and not unchecked else ""))
+    if unchecked:
+        console.print(f"[yellow]! {signed} signature(s) not checked:[/] {escape(unchecked)}")
     return 0
 
 
@@ -1186,15 +1245,43 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     record = gvr.build_record(result, kind="model_migration", command=["calibragate", *sys.argv[1:]])
     out = Path(args.out)
     (out / "certificate.json").write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8")
+    (out / "result.json").write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
     (out / "report.html").write_text(render_html(result), encoding="utf-8")
     (out / "summary.md").write_text(render_markdown(result), encoding="utf-8")
     from .report.markdown import render_certificate
 
     (out / "certificate.md").write_text(render_certificate(result, record, getattr(args, "models", None),
                                                            getattr(args, "estimate", None)), encoding="utf-8")
+    for flag, name in (("json", "result.json"), ("gvr", "certificate.json"), ("report", "report.html"),
+                       ("md", "certificate.md")):
+        path = getattr(args, flag, None)
+        if path and Path(path).resolve() != (out / name).resolve():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes((out / name).read_bytes())
     _print_result(result)
-    console.print(f"[bold]certificate:[/] {escape(str(out / 'certificate.md'))} (signed record: certificate.json)")
+    console.print(f"[bold]certificate:[/] {escape(str(out / 'certificate.md'))} (record: certificate.json)")
     return int(result["exit_code"])
+
+
+def _switch_problem(agent: str, case: dict[str, Any], env: str, current: str, new: str) -> str | None:
+    """One live run on the new model before paying for all of them: did the agent really switch?
+
+    An agent that reads its model once, at import, keeps the old one: both arms would then run the same model and the
+    certificate would vouch for a switch that never happened."""
+    from .runner import record_paired
+
+    _, probe = record_paired(agent, [case], 1, {env: current}, {env: new})
+    seen = {str(s.attributes[k]) for t in probe.traces for s in t.llm_calls()
+            for k in ("gen_ai.request.model", "gen_ai.response.model") if s.attributes.get(k)}
+
+    def short(m: str) -> str:
+        return m.replace(":", "/").rsplit("/", 1)[-1].lower()
+
+    dated = re.compile(re.escape(short(new)) + r"(?:[-@]\d{4}[\w.-]*|-latest)?")
+    if not seen or any(dated.fullmatch(short(m)) for m in seen):
+        return None  # served names may carry a date or a provider prefix; no names at all: nothing to compare
+    return (f"with {env}={new} the agent still called {', '.join(sorted(seen))}. Read the model from {env} on every "
+            "call (not once at import), or name the variable with --model-env")
 
 
 def cmd_model_check(args: argparse.Namespace) -> int:
@@ -1224,10 +1311,16 @@ def cmd_model_check(args: argparse.Namespace) -> int:
     if (usd is None or usd > args.max_usd) and not args.yes:
         console.print(f"[yellow]not started:[/] confirm the spend with --yes (limit without it: ${args.max_usd:,.2f})")
         return 64
+    agent = args.agent or cfg.agent
+    if agent and cases:
+        problem = _switch_problem(agent, cases[0], args.model_env, current, args.model)
+        if problem:
+            console.print(f"[red]not started:[/] {escape(problem)}")
+            return 64
     margs = argparse.Namespace(agent=args.agent, cases=args.cases, base_env=[f"{args.model_env}={current}"],
                                cand_env=[f"{args.model_env}={args.model}"], repeats=repeats, out=args.out,
                                receipt_sims=args.receipt_sims, config=args.config, models=(current, args.model),
-                               estimate=est)
+                               estimate=est, json=args.json, gvr=args.gvr, report=args.report, md=args.md)
     return cmd_migrate(margs)
 
 
@@ -1711,6 +1804,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("verify", help="check a GVR file or a ledger directory for edits")
     sp.add_argument("path")
+    sp.add_argument("--identity", help="the signing workflow each certificate must name, e.g. https://github.com/OWNER/"
+                    "REPO/.github/workflows/gate.yml@refs/pull/7/merge (default: any workflow of the record's repository)")
     sp.set_defaults(fn=cmd_verify)
 
     sp = sub.add_parser("mcp", help="read-only MCP server (stdio) so coding agents can read verdicts")
@@ -1745,10 +1840,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=cmd_lint)
 
     sp = sub.add_parser("store", help="content-addressed recordings outside the PR (orphan branch, dir, s3, oci)")
-    sp.add_argument("action", choices=["put", "get", "ls", "fingerprint", "push", "pull"],
-                    help="put a run, get one by fingerprint, list fingerprints, compute the agent fingerprint, or "
-                         "push/pull the branch store")
-    sp.add_argument("target", nargs="?", help="put: a run file; get: an agent fingerprint")
+    sp.add_argument("action", choices=["put", "get", "ls", "fingerprint", "push", "pull", "ledger-get", "ledger-put"],
+                    help="put a run, get one by fingerprint, list fingerprints, compute the agent fingerprint, "
+                         "push/pull the branch store, or copy a verdict ledger out of or into the store")
+    sp.add_argument("target", nargs="?", help="put: a run file; get: an agent fingerprint; ledger-*: a directory")
+    sp.add_argument("--ref", help="put: also write this pointer file (commit it instead of the recording)")
+    sp.add_argument("--reset", action="store_true", help="pull: drop unpushed local commits of the store branch")
     sp.add_argument("--backend", help="branch (default), branch:NAME, dir:PATH, artifacts, s3://..., oci://...")
     sp.add_argument("--fingerprint", help="put: store under this fingerprint instead of computing one")
     sp.add_argument("--paths", nargs="*", default=["."], help="tracked files that make up the agent")
@@ -1842,6 +1939,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", help="write every number as JSON (for scripts/gatebench_charts.py)")
     sp.add_argument("--track-f-pairs", nargs="*", metavar="RESULT_JSON",
                     help="track f on real data: REPLAY LIVE pairs of result.json from `check`")
+    sp.add_argument("--track-f-note", metavar="TEXT", help="where those runs come from: models, runs, date, cost")
     sp.set_defaults(fn=cmd_gatebench)
 
     sp = sub.add_parser("queue", help="label through a Langfuse or LangSmith annotation queue (blind, drawn items)")
@@ -1849,8 +1947,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("baseline", nargs="?", help="push: the baseline run")
     sp.add_argument("candidate", nargs="?", help="push: the PR's run")
     sp.add_argument("--to", choices=["langfuse", "langsmith"], required=True, help="which tool holds the queue")
-    sp.add_argument("--queue", required=True, help="the annotation queue id")
-    sp.add_argument("--score-name", default="correct", help="the score/feedback key people set (default correct)")
+    sp.add_argument("--queue", help="the annotation queue id (default: LANGFUSE_ANNOTATION_QUEUE_ID or "
+                                       "LANGSMITH_ANNOTATION_QUEUE_ID)")
+    sp.add_argument("--score-name", help="the pass/fail score or feedback key (needed only if the queue has several)")
     sp.add_argument("--budget", type=int, default=20, help="push: how many items to draw")
     sp.add_argument("--seed", type=int, default=0, help="push: sampling seed (recorded with every label)")
     sp.add_argument("--manifest", default="evals/queue-manifest.json",
@@ -1862,10 +1961,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("import-graded", help="import runs graded elsewhere (Inspect AI log, EvalShift raw.jsonl)")
     sp.add_argument("format", choices=["inspect", "evalshift"], help="the source format")
-    sp.add_argument("path", help="an Inspect .json/.eval log or an EvalShift raw.jsonl")
+    sp.add_argument("path", help="an Inspect .json/.eval log, or an EvalShift run folder or raw.jsonl")
     sp.add_argument("--out", required=True, help="where to write the CalibraGate run (JSONL)")
     sp.add_argument("--label", help="the run's label (default: task or folder name)")
-    sp.add_argument("--scorer", help="inspect: which scorer's value to use (default: the first)")
+    sp.add_argument("--scorer", help="which scorer's or evaluator's value to use (default: the first)")
+    sp.add_argument("--role", choices=["source", "target"], default="target",
+                    help="evalshift: which arm to import (default target; import both to compare them)")
     sp.set_defaults(fn=cmd_import_graded)
 
     sp = sub.add_parser("badge", help="write a shields.io endpoint JSON for the last verdict")
@@ -1954,6 +2055,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     from .judge import JudgeConfigError, SpecError
     from .protocol import ConfigError
+    from .store import StoreError
 
     argv = list(sys.argv[1:] if argv is None else argv)
     for stream in (sys.stdout, sys.stderr):  # a cp1252 console must not crash on κ, → or ✓ in help or output
@@ -1972,6 +2074,9 @@ def main(argv: list[str] | None = None) -> int:
     except SpecError as exc:
         console.print(f"[red]usage error:[/] {escape(str(exc))}")
         return 64
+    except StoreError as exc:
+        console.print(f"[red]recording store:[/] {escape(str(exc))}")
+        return 66
     except FileNotFoundError as exc:
         console.print(f"[red]missing file:[/] {escape(str(exc))}")
         return 66

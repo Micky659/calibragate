@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.4.1
+
+What broke when 0.4.0 met real services: live DeepSeek runs, Langfuse, LangSmith, and exports from Inspect AI, EvalShift
+and PydanticAI. The fixtures in `tests/fixtures/` are now real.
+
+**New**
+- Action inputs `ledger`, `ledger-store` (`artifact` or `branch`), `sign` and `agent-queries`, all off by default. Two
+  jobs that finish together cannot fork the chain: the later one is graded again on top of the first.
+- Pointer files: `store put --ref FILE` writes one line that pins a stored recording by digest, accepted wherever a run
+  file is. `store ledger-get` / `ledger-put`; `store push` exits 75 when someone else pushed first.
+- `verify --identity` checks which workflow signed the records. `queue pull` counts drawn items nobody has graded.
+- `import-graded --role/--scorer`; `.eval` files with Zstandard compression (extra `inspect`).
+- GateBench: a sizing table (cases, repeats, labels, tolerance, grader) and track f from real result pairs.
+- `check --model` writes `result.json` and honours `--json`, `--md`, `--report` and `--gvr`.
+
+**Fixed**
+- Zero-decorator recordings of OpenAI-compatible APIs could not be replayed: redaction took the `created` timestamp for
+  a phone number and broke the stored JSON. JSON is now redacted value by value. **Re-record 0.4.0 captures.**
+- A run read back from the store had its cases reordered, which changed its run id, so its human labels were ignored.
+- The agent fingerprint changed when the recorded code was committed. It now depends on file contents only.
+- Signature bundles were read as ledger records, and signatures were checked without a signer, so every signed ledger
+  failed `verify`.
+- `--agent-queries` crashed while writing the PR comment.
+- EvalShift importer: the field names were guesses and all wrong; it now reads `raw.jsonl` with `scores.jsonl`.
+- PydanticAI traces: the question and answer were read as empty.
+- Langfuse: traces go through OTLP (the ingestion API no longer takes them). LangSmith: the newest feedback wins, EU
+  workspaces work, and runs that are still being ingested are retried.
+- An agent that crashes on replay is reported as a crash. `store pull` no longer drops unpushed recordings.
+- Workflow templates: `nightly-aa.yml` lacked a required flag; `modelbot.yml` put feed text into the shell script.
+
+**Changed**
+- Agent fingerprints differ from 0.4.0. `LANGFUSE_BASE_URL` is preferred over `LANGFUSE_HOST`.
+
 ## 0.4.0
 
 Recordings without decorators, verdicts you can look at more than once, and a ledger an auditor can follow.

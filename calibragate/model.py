@@ -104,7 +104,7 @@ def text_of(value: Any) -> str:
             elif kind == "tool_call":
                 out.append(f"[tool_call {part.get('name')}] {canonical_json(part.get('arguments'))}")
             elif kind == "tool_call_response":
-                out.append(f"[tool_result] {text_of(part.get('response'))}")
+                out.append(f"[tool_result] {text_of(part.get('response', part.get('result')))}")
         return "\n".join(out)
     return canonical_json(value)
 
@@ -395,6 +395,12 @@ class RunSet:
 
             return load_uri(str(path), label)
         path = Path(path)
+        with path.open("rb") as fh:
+            pointer = fh.read(8) == b"store://"  # a pointer file: one line that names a stored recording
+        if pointer:
+            from .store import load_uri
+
+            return load_uri(path.read_text(encoding="utf-8").strip(), label)
         if path.suffix == ".json":
             from .otel import import_otlp  # OTLP JSON export
 

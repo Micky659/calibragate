@@ -292,3 +292,57 @@ def test_parse_response_covers_the_responses_api_and_tool_calls():
         for i, a in enumerate(['{"a"', ':1}']))
     p = capture.parse_response(sse, "text/event-stream")
     assert p["tool_calls"] == [{"name": "f", "arguments": '{"a":1}'}]
+
+
+def _tool_handler(request):
+    """What a real OpenAI-compatible server sends: a Unix timestamp, usage, and a reply with a customer's address."""
+    body = json.loads(request.content)
+    msg = {"role": "assistant", "content": "done"}
+    finish = "stop"
+    if len(body["messages"]) == 1:
+        args = json.dumps({"to": "jo.miller@example.org"})
+        msg = {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "call_1", "type": "function", "function": {"name": "mail", "arguments": args}}]}
+        finish = "tool_calls"
+    doc = {"id": "chatcmpl-1", "object": "chat.completion", "created": 1766444972, "model": "gpt-test-2026",
+           "choices": [{"index": 0, "finish_reason": finish, "message": msg}],
+           "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}}
+    if body.get("stream"):
+        ev = {**doc, "object": "chat.completion.chunk", "choices": [
+            {"index": 0, "delta": {"content": "write to jo.miller@example.org"}, "finish_reason": "stop"}]}
+        return _resp(request, 200, headers={"content-type": "text/event-stream"},
+                     content=f"data: {json.dumps(ev)}\n\ndata: [DONE]\n\n".encode())
+    return _resp(request, 200, json=doc)
+
+
+def _mail_agent(question: str) -> str:
+    c = _client()
+    msgs = [{"role": "user", "content": question}]
+    m = c.chat.completions.create(model="gpt-test", messages=msgs).choices[0].message
+    msgs += [m.model_dump(exclude_none=True), {"role": "tool", "tool_call_id": "call_1", "content": "sent"}]
+    return c.chat.completions.create(model="gpt-test", messages=msgs).choices[0].message.content
+
+
+def test_real_response_shape_survives_redaction_and_replays(monkeypatch, tmp_path):
+    # Found on live DeepSeek: `"created": 1766444972` was taken for a phone number, which broke the stored JSON
+    from calibragate.redact import Redactor
+
+    monkeypatch.setitem(STATE, "handler", _tool_handler)
+    run = Redactor().run(record(_mail_agent, CASES, "main"))
+    run.save(tmp_path / "r.jsonl")
+    raw = (tmp_path / "r.jsonl").read_text(encoding="utf-8")
+    assert "jo.miller" not in raw and "1766444972" in raw
+    monkeypatch.setitem(STATE, "handler", _offline)
+    again, report = replay(_mail_agent, RunSet.load(tmp_path / "r.jsonl"))
+    assert report["fresh"], report
+    assert [t.output_text for t in again.traces] == ["done"] * len(run.traces)
+
+
+def test_stream_split_anywhere_is_stored_event_by_event():
+    body = b'data: {"created": 1766444972, "x": "jo@example.org"}\n\ndata: [DONE]\n\n'
+    got = capture.whole_chunks([body[:20], body[20:45], body[45:]], "text/event-stream")
+    assert len(got) == 2 and b"".join(got) == body
+    from calibragate.redact import Redactor
+
+    red = Redactor().text(got[0].decode())
+    assert "jo@example.org" not in red and json.loads(red[6:])["created"] == 1766444972

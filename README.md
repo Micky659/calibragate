@@ -151,13 +151,13 @@ cg check runs/base.jsonl runs/pr.jsonl --until decided   # if NOT_ENOUGH_EVIDENC
 | | |
 |---|---|
 | **Zero-decorator capture** | `cg record module:fn` patches the OpenAI and Anthropic SDKs (sync, async, streaming) and `httpx`/`requests` for configured model hosts. Steps are attributed from OTel GenAI spans, then LangGraph / Agents SDK names, then `file:line`. Replay is 1:1 per repeat and goes live at the first divergence or serving change |
-| **Recording store** | recordings live outside the PR, content-addressed under an agent fingerprint: an orphan `calibragate/data` branch by default, or a folder, Actions artifacts, S3 or OCI (`cg store`) |
+| **Recording store** | recordings live outside the PR, content-addressed under an agent fingerprint: an orphan `calibragate/data` branch by default, or a folder, Actions artifacts, S3 or OCI (`cg store`). The PR commits a one-line pointer with the recording's digest |
 | **Sequential verdicts** | `cg check --until decided`: group-sequential looks (O'Brien–Fleming to pass, Pocock against harm) instead of re-running until green; anytime-valid intervals for unbounded loops |
 | **Judge swap & drift** | `cg judge-swap` audits whether calibration transfers to a new grader (TOST on sensitivity, specificity and ΔJ) or says how many labels to collect; `cg drift` is an experimental anytime monitor |
-| **Ledger** | `--ledger ledger/`: one ULID file per record, a hash chain per system, label batches chained before the verdict they feed, signed `protocol_change` and `oversight.override` events; `--sign` uses Sigstore keyless signing in Actions |
+| **Ledger** | `--ledger ledger/`: one ULID file per record, a hash chain per system, label batches chained before the verdict they feed, signed `protocol_change` and `oversight.override` events; `--sign` uses Sigstore keyless signing in Actions; `cg verify ledger/ --identity …` checks who signed |
 | **Control arm** | `cg control` re-records 5–10% of cases live when the baseline is old or the serving model changed; exit 7 and a refreshed baseline if the world moved |
 | **MCP server** | six tools for coding agents: `check_change`, `explain`, `what_would_decide`, `rerecord`, `request_labels`, `status`. Anything that touches the rules is refused as `PROTOCOL_CHANGE`; ten or more queries on a branch show up in the PR comment |
-| **Label queues** | `cg queue push/pull --to langfuse\|langsmith`: blind items, inclusion probabilities recorded, only drawn items used |
+| **Label queues** | `cg queue push/pull --to langfuse\|langsmith`: blind items; a label counts only if the platform still holds the item's sampling record unchanged |
 | **Importers** | `cg import-graded inspect\|evalshift`: keep Inspect AI scorers or EvalShift results; CalibraGate calibrates them |
 | **Records** | GVR v0 complete, CLR v0 for labels (`cg clr`), in-toto attestations (`cg attest`), a `calibragate.gate` OTel span, a [conformance kit](https://github.com/Micky659/calibragate/tree/master/conformance-kit) and `cg evidence-pack` (pointers to EU AI Act, ISO/IEC 42001, NIST AI RMF and SOC 2 clauses, never a compliance claim) |
 | **Modelbot & badge** | a weekly workflow that certifies a switch off a retiring model and opens a PR ([template](https://github.com/Micky659/calibragate/blob/master/examples/workflows/modelbot.yml)); `cg badge` for a "gated by CalibraGate" badge |
@@ -173,7 +173,7 @@ cg check runs/base.jsonl runs/pr.jsonl --until decided   # if NOT_ENOUGH_EVIDENC
 | **Grader health** | κ, sensitivity, specificity and Youden J against humans; ΔJ between versions; verbosity and consistency probes (cached per grader fingerprint); the grader fingerprint invalidates stale calibration |
 | **Model migration** | `calibragate migrate --base-env MODEL=a --cand-env MODEL=b` runs both arms live, interleaved, and writes a certificate |
 | **Production → test** | `calibragate add trace.json` turns a production trace into a case |
-| **For coding agents** | `calibragate mcp result.json`, a read-only MCP server that counts the agent's verdict queries, and [`skills/calibragate/SKILL.md`](https://github.com/Micky659/calibragate/blob/master/skills/calibragate/SKILL.md) |
+| **For coding agents** | `calibragate mcp --result result.json`, a read-only MCP server that counts the agent's verdict queries, and [`skills/calibragate/SKILL.md`](https://github.com/Micky659/calibragate/blob/master/skills/calibragate/SKILL.md) |
 | **pytest** | `@pytest.mark.agent_eval(...)` with `agent_run.assert_gate("main.jsonl")` |
 
 ## In CI
@@ -181,10 +181,29 @@ cg check runs/base.jsonl runs/pr.jsonl --until decided   # if NOT_ENOUGH_EVIDENC
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }          # rules and baseline come from the merge base
-- uses: Micky659/calibragate@v0.4.0
+- uses: Micky659/calibragate@v0.4.1
   with:
     candidate: evals/runs/pr.jsonl    # baseline: the same path on the base branch
     agent: app.agent:run              # replays it first: a stale recording fails as STALE
+```
+
+To keep recordings out of your pull requests and every verdict in a signed chain, on the orphan branch
+`calibragate/data`:
+
+```bash
+cg store put runs/pr.jsonl --paths app evals/cases.yaml --ref evals/run.ref   # commit run.ref: one line
+cg store push                                                                 # the recording itself
+```
+
+```yaml
+permissions: { contents: write, id-token: write, pull-requests: write, checks: write }
+# ...
+  with:
+    candidate: evals/run.ref          # pins the recording by digest, so nobody can swap main's baseline
+    agent: app.agent:run
+    ledger: ledger
+    ledger-store: branch              # default "artifact": uploaded, nothing pushed
+    sign: "true"                      # Sigstore, keyless; logged publicly with your repository's name
 ```
 
 The Action comments on every outcome, errors included (an error is never shown as a verdict). It uploads the
@@ -192,18 +211,42 @@ report, the record, SARIF and JUnit, and fails the job on blocking outcomes only
 [`examples/github-workflow.yml`](https://github.com/Micky659/calibragate/blob/master/examples/github-workflow.yml)
 and [nordbahn's workflow](https://github.com/Micky659/nordbahn-claims-agent/blob/master/.github/workflows/agent-gate.yml).
 
+## How many cases, repeats and labels?
+
+A gate that never waves through a 5-point drop needs enough data to rule one out. With too little, it answers
+`NOT_ENOUGH_EVIDENCE`, and under the default profile that blocks. Simulated: how often a PR that changes **nothing**
+is blocked ([full table](https://github.com/Micky659/calibragate/blob/master/docs/gatebench.md#how-big-must-a-test-set-be)):
+
+<!-- sizing -->
+| cases × runs | grader | labels per version | tolerance | harmless PR blocked |
+|---|---|---:|---:|---:|
+| 60 × 3 | AI (92% / 85% right on good / bad answers) | 20 | 5 pts | 94% |
+| 300 × 3 | AI (92% / 85% right on good / bad answers) | 200 | 5 pts | 71% |
+| 150 × 5 | AI (98% / 97% right on good / bad answers) | 100 | 5 pts | 57% |
+| 100 × 5 | AI (98% / 97% right on good / bad answers) | 60 | 10 pts | 22% |
+| 60 × 3 | code | none | 5 pts | 84% |
+| 60 × 10 | code | none | 5 pts | 24% |
+| 60 × 3 | code | none | 10 pts | 28% |
+| 100 × 5 | code | none | 10 pts | 0% |
+<!-- /sizing -->
+
+- **Grade with code where you can.** Exact amounts, JSON fields and required citations need no labels.
+- **With an AI grader, buy labels before repeats.** 20 labels set the width; ten runs instead of three change nothing.
+- **Pick a tolerance your design can resolve**, in its own PR. 10 points honestly stated beats 5 points never decided.
+- **Price it on your own data:** `cg check BASE PR --json r.json`, then `cg power --decompose r.json`.
+
 ## Limitations
 
 - **Labels are the price of certainty.** Per-version correction is honest but label-hungry; GateBench shows how many.
 - **Replay is not the world.** A cassette proves the PR's code produced the recorded run. It says nothing about
   traffic the cases don't cover; `calibragate add` is how coverage grows.
-- **Ledger persistence is yours.** The Action writes records for one job; commit `ledger/` or push it to the store
-  to keep the chain (and the look counter) across runs.
+- **Store and ledger need write access.** `ledger-store: branch` and signing work for branches of your own repository.
+  Fork PRs get a read-only token: they are still gated, but their record stays unsigned in the job's artifact.
 - **Experimental, off by default:** the sealed holdout (it cut simulated false merges by 2.4 points but multiplied
   NOT ENOUGH EVIDENCE by 8, so it misses its own bar), the drift monitor, and joint power tuning for the
   correction (no measurable width gain). See [`docs/conformance.md`](https://github.com/Micky659/calibragate/blob/master/docs/conformance.md).
-- **Scaffolds are scaffolds.** The framework examples, MLflow plugin and label-queue clients are tested against
-  mocks, not live services.
+- **Scaffolds are scaffolds.** The six framework examples, the MLflow plugin and the Inspect scorer have not been run
+  against live services. The Inspect AI, EvalShift and PydanticAI importers are tested on real exports.
 - **Simulated demo and bench.** The demo's model, grader and annotator are simulated so it runs offline; its numbers
   illustrate the method, not a benchmark.
 
@@ -214,7 +257,7 @@ and [nordbahn's workflow](https://github.com/Micky659/nordbahn-claims-agent/blob
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev,anthropic]"
 ruff check . && mypy && pytest -q  # includes coverage simulations and schema checks of the records
-cg gatebench --out docs/gatebench.md && python scripts/gatebench_charts.py
+cg gatebench --reps 120 --seed 11 --json gatebench.json   # docs/gatebench.md also holds one live measurement
 cg conformance --md docs/conformance.md   # the statistical kill criteria (a few minutes)
 ```
 

@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from calibragate import capture
+from calibragate.cli import main
 from calibragate.model import RunSet
 from calibragate.runner import record, replay
 from calibragate.store import BranchBackend, DirBackend, Store, agent_fingerprint
@@ -28,7 +29,7 @@ def _git(repo, *args):
 
 
 def test_dir_store_round_trip_and_replay(tmp_path):
-    run = record(tc.agent, tc.CASES, "main", repeats=2)
+    run = record(tc.agent, tc.CASES[::-1], "main", repeats=2)  # not in alphabetical order
     store = Store(DirBackend(tmp_path / "store"))
     idx = store.put_run(run, "af_test0000000001")
     assert idx["cases"] == {"a": [0, 1], "b": [0, 1]}
@@ -38,6 +39,7 @@ def test_dir_store_round_trip_and_replay(tmp_path):
     assert doc["calibragate"]["profile"] == "calibragate.cassette/2" and "resourceSpans" in doc
     back = RunSet.load(f"store://af_test0000000001?backend=dir:{(tmp_path / 'store').as_posix()}")
     assert len(back.traces) == 4 and back.meta["agent_fingerprint"] == "af_test0000000001"
+    assert back.run_id == run.run_id  # human labels carry the run id: another one would drop them all
     tc.STATE["handler"] = tc._offline
     again, report = replay(tc.agent, back)
     assert report["fresh"], report
@@ -48,8 +50,8 @@ def test_objects_are_verified_on_read(tmp_path):
     run = record(tc.agent, tc.CASES[:1], "main")
     store = Store(DirBackend(tmp_path))
     store.put_run(run, "af_x")
-    obj = next((tmp_path / "objects" / "sha256").iterdir())
-    obj.write_bytes(b"tampered")
+    for obj in (tmp_path / "objects" / "sha256").iterdir():
+        obj.write_bytes(b"tampered")
     with pytest.raises(Exception, match="corrupt"):
         store.get_run("af_x")
 
@@ -80,6 +82,96 @@ def test_branch_backend_writes_an_orphan_branch_without_touching_the_checkout(tm
     assert agent_fingerprint(["agent.py"], ["gpt-test"], repo=repo) != fp1  # an edit is a new agent
     assert agent_fingerprint(["agent.py"], ["gpt-other"], repo=repo) != agent_fingerprint(["agent.py"], ["gpt-test"],
                                                                                           repo=repo)
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A clone with an `origin`, as on a developer's machine."""
+    _git(tmp_path, "init", "-q", "--bare", "origin.git")
+    _git(tmp_path, "clone", "-q", "origin.git", "repo")
+    r = tmp_path / "repo"
+    _git(r, "config", "user.name", "Test")
+    _git(r, "config", "user.email", "test@example.com")
+    (r / "agent.py").write_text("PROMPT = 'v1'\n", encoding="utf-8")
+    _git(r, "add", "agent.py")
+    _git(r, "commit", "-q", "-m", "init")
+    monkeypatch.chdir(r)
+    return r
+
+
+def test_fingerprint_survives_the_commit(repo):
+    (repo / "agent.py").write_text("PROMPT = 'v2'\n", encoding="utf-8")
+    (repo / "new_tool.py").write_text("X = 1\n", encoding="utf-8")
+    before = agent_fingerprint(["."])
+    _git(repo, "add", "agent.py")
+    assert agent_fingerprint(["."]) == before  # recording first and committing later is the normal order
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "v2")
+    assert agent_fingerprint(["."]) == before
+    (repo / "agent.py").write_text("PROMPT = 'v3'\n", encoding="utf-8")
+    assert agent_fingerprint(["."]) != before
+
+
+def test_pointer_file_pins_one_recording(repo, capsys):
+    run = record(tc.agent, tc.CASES, "main")
+    run.save("run.jsonl")
+    assert main(["store", "put", "run.jsonl", "--paths", "agent.py", "--ref", "run.ref"]) == 0
+    old = (repo / "run.ref").read_text(encoding="utf-8")
+    assert old.startswith("store://af_") and "?digest=sha256:" in old
+    assert [t.output_text for t in RunSet.load("run.ref").traces] == [t.output_text for t in run.traces]
+    for t in run.traces:  # the same agent recorded again, with other answers
+        t.root.attributes["gen_ai.output.messages"] = [{"role": "assistant", "parts": [
+            {"type": "text", "content": "changed"}]}]
+    run.save("run2.jsonl")
+    assert main(["store", "put", "run2.jsonl", "--paths", "agent.py"]) == 0
+    fp = old.split("store://")[1].split("?")[0]
+    assert RunSet.load(f"store://{fp}").traces[0].output_text == "changed"
+    assert RunSet.load("run.ref").traces[0].output_text != "changed"  # the pinned recording is still the old one
+    (repo / "run.ref").write_text(old.replace("store://af_", "store://af_0"), encoding="utf-8")
+    assert main(["replay", "tests.test_capture:agent", "run.ref"]) == 66
+    (repo / "run.ref").write_text(old[:-9] + "00000000\n", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["replay", "tests.test_capture:agent", "run.ref"]) == 66
+    assert "store push" in " ".join(capsys.readouterr().err.split())
+
+
+def test_push_conflict_pull_and_ledger_sync(repo, tmp_path):
+    """Two CI jobs append to the ledger at once: the second push is refused (75), never merged into a broken chain."""
+    from calibragate import ledger
+
+    _git(tmp_path, "clone", "-q", "origin.git", "other")
+    assert main(["store", "pull"]) == 0  # nothing there yet
+    ledger.event("ledger", "oversight.override", "o/r", {"n": 1})
+    assert main(["store", "ledger-put", "ledger"]) == 0 and main(["store", "push"]) == 0
+    other = BranchBackend(tmp_path / "other")
+    assert other.pull() and Store(other).ledger_out(tmp_path / "led2") == 1
+    ledger.event(tmp_path / "led2", "oversight.override", "o/r", {"n": 2})
+    assert Store(other).ledger_in(tmp_path / "led2") == 1
+    other.push()
+    ledger.event("ledger", "oversight.override", "o/r", {"n": 3})
+    assert main(["store", "ledger-put", "ledger"]) == 0
+    assert main(["store", "push"]) == 75
+    assert main(["store", "pull"]) == 66  # both moved on: an unpushed local commit is never dropped silently
+    assert main(["store", "pull", "--reset"]) == 0
+    assert main(["store", "ledger-get", "fresh"]) == 0
+    assert [r["body"]["n"] for r in ledger.records("fresh")] == [1, 2] and ledger.verify("fresh") == []
+
+
+def test_ci_checkout_reads_the_remote_tracking_branch(repo, tmp_path):
+    run = record(tc.agent, tc.CASES, "main")
+    Store(BranchBackend(repo)).put_run(run, "af_ci")
+    BranchBackend(repo).push()
+    _git(tmp_path, "clone", "-q", "origin.git", "ci")
+    store = Store(BranchBackend(tmp_path / "ci"))
+    assert len(store.get_run("af_ci").traces) == 2  # no local branch, as after actions/checkout
+    store.put_run(run, "af_ci2")  # a first local write continues the remote history
+    assert set(store.fingerprints()) == {"af_ci", "af_ci2"}
+
+
+def test_case_ids_that_look_alike_do_not_share_a_file():
+    from calibragate.store import _safe
+
+    assert _safe("a/b") != _safe("a_b") and _safe("late-3d") == "late-3d"
 
 
 def test_semconv_generations_normalise_to_one_shape():

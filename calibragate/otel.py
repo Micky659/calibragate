@@ -207,6 +207,11 @@ def normalise(a: dict[str, Any], name: str, events: list[dict[str, Any]] | None 
     if OP in a:
         if a[OP] == "execute_tool" and TOOL_NAME not in a:
             a[TOOL_NAME] = name.replace("execute_tool", "").strip() or name
+        if a[OP] == "invoke_agent":  # PydanticAI puts the conversation and answer in its own attributes
+            if a.get("pydantic_ai.all_messages"):
+                a.setdefault(INPUT_MESSAGES, _maybe_json(a["pydantic_ai.all_messages"]))
+            if a.get("final_result") is not None:
+                a.setdefault(OUTPUT_MESSAGES, messages("assistant", _maybe_json(a["final_result"])))
         return a
     kind = str(a.get("openinference.span.kind", a.get("traceloop.span.kind", ""))).upper()
     if kind in ("LLM", "CHAT"):
@@ -281,6 +286,7 @@ def _group(spans: list[Span]) -> list[Trace]:
         root = t.root
         if root is not None:
             ra = root.attributes
+            _borrow_messages(t, root)
             t.case_id = str(ra.get(CASE_ID) or ra.get("gen_ai.conversation.id") or ra.get("session.id") or tid)
             t.repeat = int(ra.get(REPEAT, 0))
             t.input = ra.get("calibragate.input") or _first_text(ra.get(INPUT_MESSAGES))
@@ -296,11 +302,26 @@ def _group(spans: list[Span]) -> list[Trace]:
     return traces
 
 
+def _borrow_messages(t: Trace, root: Span) -> None:
+    """A root span without content: the agent's input is its first model call's, its answer the last one's. Without
+    this the answer would be read as empty, and an empty answer is graded as a failure."""
+    chats = [s for s in t.llm_calls() if s is not root]
+    if root.op != "invoke_agent" or not chats:
+        return
+    if not root.attributes.get(INPUT_MESSAGES) and chats[0].attributes.get(INPUT_MESSAGES):
+        root.attributes[INPUT_MESSAGES] = chats[0].attributes[INPUT_MESSAGES]
+    if root.output is None and root.status != "error" and chats[-1].attributes.get(OUTPUT_MESSAGES):
+        root.attributes[OUTPUT_MESSAGES] = chats[-1].attributes[OUTPUT_MESSAGES]
+
+
 def _first_text(msgs: Any) -> Any:
     from .model import text_of
 
     if isinstance(msgs, list):
         users = [m for m in msgs if isinstance(m, dict) and m.get("role") == "user"]
+        # some frameworks send tool results as user messages; the person's request is the last one with text in it
+        users = [m for m in users if any(isinstance(p, dict) and p.get("type") == "text"
+                                         for p in m.get("parts") or [])] or users
         if users:
             return text_of([users[-1]])
     return msgs

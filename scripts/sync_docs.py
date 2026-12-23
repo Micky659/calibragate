@@ -1,6 +1,6 @@
 """Regenerate the documentation that quotes the offline demo, or check that it is current.
 
-    python scripts/sync_docs.py          # rewrite docs/pr-comment.md and the README's demo block
+    python scripts/sync_docs.py          # rewrite docs/pr-comment.md, the README's demo block and its sizing table
     python scripts/sync_docs.py --check  # exit 1 if either is stale (CI)
 
 The demo is deterministic (fixed seeds, simulated model, grader and annotator), so its numbers are a fixture: a
@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SIZING = re.compile(r"(<!-- sizing -->\n)(.*?)(\n<!-- /sizing -->)", re.S)
 BLOCK = re.compile(r"(<!-- demo:numbers -->\n)(.*?)(\n<!-- /demo:numbers -->)", re.S)
 
 
@@ -42,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     sys.path.insert(0, str(ROOT))
     from calibragate.demo.run import build_demo
+    from calibragate.gatebench import readme_sizing, sizing
 
     with tempfile.TemporaryDirectory() as tmp:
         result = build_demo(Path(tmp) / "demo", log=lambda m: None)
@@ -49,8 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     comment = re.sub(r"record `[0-9A-HJKMNP-TV-Z]{26}`", "record `01KDEMORECORD0000000000000`", comment)  # ULIDs vary
     want = {ROOT / "docs" / "pr-comment.md": comment}
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    if BLOCK.search(readme):
-        want[ROOT / "README.md"] = BLOCK.sub(lambda m: m.group(1) + demo_numbers(result) + m.group(3), readme)
+    table = readme_sizing(sizing())
+    readme2 = BLOCK.sub(lambda m: m.group(1) + demo_numbers(result) + m.group(3), readme)
+    want[ROOT / "README.md"] = SIZING.sub(lambda m: m.group(1) + table + m.group(3), readme2)
     for schema in sorted((ROOT / "schemas").glob("*.json")):  # the package ships a copy of schemas/
         want[ROOT / "calibragate" / "schemas" / schema.name] = schema.read_text(encoding="utf-8")
     stale = [p for p, text in want.items() if not p.exists() or p.read_text(encoding="utf-8") != text]

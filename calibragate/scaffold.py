@@ -76,7 +76,7 @@ jobs:
       # Record evals/runs/pr.jsonl on your branch (`cg x record ...`) and commit it, or keep recordings out of the
       # PR with `store: branch` (orphan branch calibragate/data). CI replays the recording to check it still
       # matches the code, takes main's copy as the baseline, and never calls a model.
-      - uses: Micky659/calibragate@v0.4.0
+      - uses: Micky659/calibragate@v0.4.1
         with:
           candidate: evals/runs/pr.jsonl
           agent: {agent}

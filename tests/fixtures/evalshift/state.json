@@ -1,0 +1,43 @@
+{
+  "run_id": "r_20261222_golden_983884",
+  "status": "completed",
+  "config_hash": "af4d0c7b22c0c5067bd767b79bd71b977149d7f693fdfd9b53c177677ca3e094",
+  "started_at": "2026-12-22T23:10:52.619794Z",
+  "last_checkpoint_at": "2026-12-22T23:10:56.860907Z",
+  "models": {
+    "source": "deepseek/deepseek-flash",
+    "target": "deepseek/deepseek-v4-pro"
+  },
+  "prompt_ids": [
+    "replay"
+  ],
+  "suite_path": "golden.jsonl",
+  "suite_name": null,
+  "total_evaluations": 12,
+  "completed_evaluations": 12,
+  "non_deterministic_models": [
+    "deepseek/deepseek-flash",
+    "deepseek/deepseek-v4-pro"
+  ],
+  "dropped_params": {},
+  "evaluator_coverage": [
+    {
+      "evaluator_name": "structural.regex",
+      "kind": "structural",
+      "attempted": 3,
+      "recorded": 3,
+      "unmeasured": [],
+      "blocking": true
+    },
+    {
+      "evaluator_name": "llm_judge.equivalence",
+      "kind": "llm_judge",
+      "attempted": 3,
+      "recorded": 3,
+      "unmeasured": [],
+      "blocking": false
+    }
+  ],
+  "samples_per_example": 2,
+  "skipped_evaluators": []
+}

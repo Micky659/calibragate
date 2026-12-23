@@ -642,8 +642,7 @@ def evaluate(base: RunSet, cand: RunSet, cfg: Config, judge: Judge | None = None
         when = " (cached for this grader)" if probes_how == "cached" else ""
         if probes["drift"]:
             checks.append({"id": "JUDGE_DRIFT_DETECTED", "status": "fail",
-                           "message": f"grader flipped on invariance probes{when}: verbosity "
-                                      f"{probes['verbosity_rate']:.0%}, consistency {probes['consistency_rate']:.0%} "
+                           "message": f"grader flipped on invariance probes{when}: {describe_probes(probes)} "
                                       f"(tolerance {probes['max_flip_rate']:.0%})"})
         else:
             checks.append({"id": "JUDGE_PROBES", "status": "pass",

@@ -191,7 +191,7 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
                 lines.append(f"**{d['n']}.** {_cell(d['input'])}{exp}<br>**Answer:** {_cell(d['output'])}")
                 lines.append("")
             lines += ["</details>"]
-    q = r.get("agent_queries")
+    q = (r.get("agent_queries") or {}).get("count")
     if q and int(q) >= 10:
         lines += ["", f"> ⚠️ A coding agent asked CalibraGate for a verdict {q} times on this branch. Repeated "
                       "asking is counted: each new look gets a smaller error budget."]
