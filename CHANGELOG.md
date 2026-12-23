@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `clr export` warns when it marks every label as not written by the change's author, and takes `--surface`.
+
 ## 0.4.1
 
 What broke when 0.4.0 met real services: live DeepSeek runs, Langfuse, LangSmith, and exports from Inspect AI, EvalShift

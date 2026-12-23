@@ -98,6 +98,16 @@ def test_clr_export_and_validate(tmp_path):
     assert main(["clr", "validate", str(out)]) == 65
 
 
+def test_clr_export_says_when_no_change_author_is_known(tmp_path, capsys):
+    labels, out = tmp_path / "labels.jsonl", tmp_path / "out.jsonl"
+    append_labels(labels, [Label(key="a", human=1, case_id="c1", run_id="r", by="ann", pi=0.4, seed=3)])
+    export = ["clr", "export", str(labels), "--out", str(out), "--surface", "csv"]
+    assert main(export) == 0 and "--change-author" in capsys.readouterr().err
+    assert main([*export, "--change-author", "ann"]) == 0 and "--change-author" not in capsys.readouterr().err
+    rec = json.loads(out.read_text(encoding="utf-8"))
+    assert rec["is_change_author"] is True and rec["surface"] == "csv"
+
+
 def test_intoto_statement_and_gate_span(demo):
     _, r = demo
     rec = gvr.build_record(r)

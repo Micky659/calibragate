@@ -402,7 +402,10 @@ def cmd_clr(args: argparse.Namespace) -> int:
             v = judge_all(Judge(cfg.judge, cfg.judgments, offline=True), runs)
             verdicts = {t.item_key: v[t.trace_id].passed for r in runs for t in r.traces if t.trace_id in v}
         n = clr.export(args.path, args.out, verdicts, rubric_version=args.rubric_version,
-                       change_author=args.change_author)
+                       surface=args.surface, change_author=args.change_author)
+        if not args.change_author:
+            console.print("[yellow]is_change_author is false on every record:[/] pass --change-author NAME if one of "
+                          "the annotators wrote the change")
         console.print(f"wrote {n} label record(s) to {escape(args.out)}")
         return 0
     problems = clr.validate(args.path)
@@ -1921,6 +1924,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--runs", nargs="*", help="export: run files, to include the grader's cached verdicts")
     sp.add_argument("--rubric-version", help="export: the rubric the labels were given under")
     sp.add_argument("--change-author", help="export: flag labels by this person (the author of the change)")
+    sp.add_argument("--surface", default="cli", help="export: where the labels were entered",
+                    choices=["cli", "web", "pr_comment", "csv", "langfuse", "langsmith", "import"])
     sp.add_argument("--config", help="evals/gate.toml (default: auto-detect)")
     sp.set_defaults(fn=cmd_clr)
 

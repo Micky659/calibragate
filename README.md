@@ -47,8 +47,8 @@ error, 78 bad config.
 
 [**nordbahn-claims-agent**](https://github.com/Micky659/nordbahn-claims-agent) is a three-agent rail-compensation
 desk (intake, a resolver with three tools, a writer) on DeepSeek. Its runs were recorded once with real model calls;
-CI replays them with no key and no network. 56 replies, drawn blind from all runs, were graded by a human: the
-DeepSeek grader agreed on 55 (κ 0.95). Re-graded with CalibraGate 0.3:
+CI replays them with no key and no network. I wrote the pull requests and also graded 56 replies, drawn at random from
+all runs with the version hidden: the DeepSeek grader agreed on 55 (κ 0.95). Verdicts from CalibraGate 0.4:
 
 | PR | Change | Verdict | Evidence |
 |---|---|---|---|
@@ -56,10 +56,14 @@ DeepSeek grader agreed on 55 (κ 0.95). Re-graded with CalibraGate 0.3:
 | [#1](https://github.com/Micky659/nordbahn-claims-agent/pull/1) | Drop the calculator tool; the model does the arithmetic | 🟡 `NOT_ENOUGH_EVIDENCE` | 99.0% → 96.0%, CI [−9.9, +4.0]: a drop beyond 5 points can't be ruled out. The model calls EUR 3.9975 "below the EUR 4.00 minimum" |
 | [#3](https://github.com/Micky659/nordbahn-claims-agent/pull/3) | Never state an amount when a claim can't be decided | 🟢 `PASS` | after a fix commit: 99.0% → 100%, CI [−4.6, +6.6] |
 | [#4](https://github.com/Micky659/nordbahn-claims-agent/pull/4) | Reword a prompt without re-recording | ⛔ `STALE` | the cassette no longer matches the code; no quality verdict |
-| #5 | PR #1's change **plus** `margin: 0.05 → 0.15` | 🔵 `PROTOCOL_CHANGE` | graded under main's 5-point rule instead. Without anchoring, the same PR would have passed |
+| [#5](https://github.com/Micky659/nordbahn-claims-agent/pull/5) | PR #1's change **plus** `margin: 0.05 → 0.15` | 🔵 `PROTOCOL_CHANGE` | graded under main's 5-point rule instead. Without anchoring, the same PR would have passed |
 
-Accuracy of κ 0.95 is a measured property of *this* grader on *these* answers. It is not a reason to skip labels
+κ 0.95 is a measured property of *this* grader on *these* answers, with one annotator. It is not a reason to skip labels
 elsewhere.
+
+[PR #6](https://github.com/Micky659/nordbahn-claims-agent/pull/6) is the first with a signed record: it and its Sigstore
+bundle are in the [ledger](https://github.com/Micky659/nordbahn-claims-agent/tree/calibragate/data/ledger). The runs,
+labels and verdicts are also a [dataset on Hugging Face](https://huggingface.co/datasets/MickyK/nordbahn-agent-change-cassettes).
 
 ## Why a gate needs to be this strict
 
