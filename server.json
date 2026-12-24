@@ -4,13 +4,13 @@
   "title": "CalibraGate",
   "description": "Calibrated CI gate for AI agents: verdict, cases, what decides it. Read-only on grading rules.",
   "repository": {"url": "https://github.com/Micky659/calibragate", "source": "github"},
-  "version": "0.4.1",
+  "version": "0.5.0",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "calibragate",
-      "version": "0.4.1",
+      "version": "0.5.0",
       "runtimeHint": "uvx",
       "transport": {"type": "stdio"},
       "packageArguments": [

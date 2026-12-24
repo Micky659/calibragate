@@ -11,7 +11,7 @@ not to make it green.
 
 ## Read the verdict
 
-Run `calibragate check BASE.jsonl PR.jsonl` locally, or read the PR comment. If the MCP server is configured
+Run `cg check` locally (`cg status` says what is missing if it cannot; `cg explain WORD` defines a verdict or a term), or read the PR comment. If the MCP server is configured
 (`calibragate mcp --result result.json`), call `check_change` first, then `explain` with a `case_id` for detail.
 
 | exit | outcome | what to do |
@@ -19,8 +19,8 @@ Run `calibragate check BASE.jsonl PR.jsonl` locally, or read the PR comment. If 
 | 0 | PASS | done |
 | 1 | REGRESSION | fix the change; `explain` shows the first diverging step and the blame |
 | 2 | NOT_ENOUGH_EVIDENCE | do the `next_action` (more repeats, labels or cases); re-running the same job changes nothing |
-| 3 | JUDGE_UNTRUSTED | a human must grade answers (`calibragate label BASE PR`); you cannot do this for them |
-| 4 | STALE | re-record: `calibragate record <agent> --cases <cases> --out evals/runs/pr.jsonl`, commit it |
+| 3 | JUDGE_UNTRUSTED | a human must grade answers (`cg label`); you cannot do this for them |
+| 4 | STALE | re-record: `cg record`, commit evals/run.jsonl |
 | 5 | CONTRACT_VIOLATION | the agent broke a rule it used to follow (tool order, schema, citation); fix the agent |
 | 6 | PROTOCOL_CHANGE | you edited `evals/`; move that edit to its own PR for a code owner |
 | 10 | ADVISORY | not blocking; nobody has checked the grader yet |

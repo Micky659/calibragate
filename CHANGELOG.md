@@ -1,9 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
+Easier to start, easier to read.
+
+**New**
+- `cg check before.csv after.csv`: compare results you already have. Reads CSV, TSV, JSON and JSONL tables, Promptfoo,
+  DeepEval, Inspect AI, EvalShift and JUnit XML. Format and columns are detected. One file with both versions works too.
+  `--graded-by code|human|ai` says who decided pass or fail.
+- `calibragate.compare(before, after)` for notebooks: files, lists of rows or DataFrames.
+- `cg status` (or just `cg`): what is set up, what is missing, the next step. `cg explain WORD`: verdicts and terms in plain
+  words. Mistyped commands get a suggestion.
+- `cg record` and `cg check` need no arguments: one recording, `evals/run.jsonl`, compared with main's version from git.
+- `exact = true` for a Python grader that defines what is correct: no human grades needed.
+- `cg check --open` opens the report; `--details` prints the statistics.
+- `cg init` picks the grader from the provider, model and endpoint your code uses, imports `promptfooconfig.yaml`, and adds
+  the step that installs your agent's packages in CI. `cg add` reads a CSV of questions. `cg label` works on result files.
+
+**Changed**
+- The terminal result starts with the answer, the cases that got worse and the next step. It says when a test set is too
+  small to confirm your limit at all.
+- The first pull request, when main has no recording yet, passes and says that it sets the baseline. It used to fail.
+- Usage errors exit with 64. They exited with 2, which means `NOT_ENOUGH_EVIDENCE`.
 - `clr export` warns when it marks every label as not written by the change's author, and takes `--surface`.
 - Removed the untested MLflow plugin and the unpublished `calibragate-core` package.
+
+**Fixed**
+- A pull request that edits the code of its own Python grader is now a `PROTOCOL_CHANGE`. It went unnoticed before.
+- `cg record` with only draft cases, or when every run failed, no longer reports success.
+- Cases that are in only one of the two runs are reported. They were dropped silently.
+- An unknown model price shows as unknown, not $0.00.
+- An edit made in the same second as a commit, keeping the file size, could be missed by `cg store`: the old recording was
+  then taken as current.
+- A draw that nobody has started to grade no longer widens the result.
+- `cg init` could suggest a function that takes no question, or miss the agent when a parent folder was called `build` or
+  `tests`. `grader.lock` now records the rubric, and a model edited only in `gate.toml` gets a warning.
 
 ## 0.4.1
 

@@ -1,0 +1,662 @@
+{
+ "evalId": "eval-redacted",
+ "results": {
+  "version": 3,
+  "timestamp": "2026-12-24T12:27:47.370Z",
+  "results": [
+   {
+    "cost": 0,
+    "gradingResult": {
+     "pass": true,
+     "score": 1,
+     "reason": "All assertions passed",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": true,
+       "score": 1,
+       "reason": "Assertion passed",
+       "assertion": {
+        "type": "contains",
+        "value": "hello"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "449ff5b0-8a0b-485b-98d3-bc198f303399",
+    "latencyMs": 12,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Say hello",
+     "label": "Say {{word}}"
+    },
+    "promptId": "e996c5eb79c18488afdec350cbaf8d513b163aaedfda5837600241ebc50780ce",
+    "promptIdx": 0,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Say hello",
+     "raw": "Say hello",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 1,
+    "success": true,
+    "testCase": {
+     "description": "hello case",
+     "vars": {
+      "word": "hello"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "hello"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 0,
+    "vars": {
+     "word": "hello"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 0
+   },
+   {
+    "cost": 0,
+    "gradingResult": {
+     "pass": true,
+     "score": 1,
+     "reason": "All assertions passed",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": true,
+       "score": 1,
+       "reason": "Assertion passed",
+       "assertion": {
+        "type": "contains",
+        "value": "hello"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "3883c447-42ca-4eea-b064-7c13a66809b2",
+    "latencyMs": 14,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Reply politely: hello",
+     "label": "Reply politely: {{word}}"
+    },
+    "promptId": "1d7a7a875b7768847318f7866586c4f00ea71828949c76fe9f601e4e5077aa57",
+    "promptIdx": 1,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Reply politely: hello",
+     "raw": "Reply politely: hello",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 1,
+    "success": true,
+    "testCase": {
+     "description": "hello case",
+     "vars": {
+      "word": "hello"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "hello"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 0,
+    "vars": {
+     "word": "hello"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 0
+   },
+   {
+    "cost": 0,
+    "gradingResult": {
+     "pass": true,
+     "score": 1,
+     "reason": "All assertions passed",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": true,
+       "score": 1,
+       "reason": "Assertion passed",
+       "assertion": {
+        "type": "contains",
+        "value": "hello"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "5c2cb7ef-113d-4d7b-aa25-4f8eda28fc42",
+    "latencyMs": 14,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Say hello",
+     "label": "Say {{word}}"
+    },
+    "promptId": "e996c5eb79c18488afdec350cbaf8d513b163aaedfda5837600241ebc50780ce",
+    "promptIdx": 0,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Say hello",
+     "raw": "Say hello",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 1,
+    "success": true,
+    "testCase": {
+     "description": "hello case",
+     "vars": {
+      "word": "hello"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "hello"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 1,
+    "vars": {
+     "word": "hello"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 0
+   },
+   {
+    "cost": 0,
+    "gradingResult": {
+     "pass": true,
+     "score": 1,
+     "reason": "All assertions passed",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": true,
+       "score": 1,
+       "reason": "Assertion passed",
+       "assertion": {
+        "type": "contains",
+        "value": "hello"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "3c241651-6e42-41f7-a156-cdcc35a4b2ba",
+    "latencyMs": 15,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Reply politely: hello",
+     "label": "Reply politely: {{word}}"
+    },
+    "promptId": "1d7a7a875b7768847318f7866586c4f00ea71828949c76fe9f601e4e5077aa57",
+    "promptIdx": 1,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Reply politely: hello",
+     "raw": "Reply politely: hello",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 1,
+    "success": true,
+    "testCase": {
+     "description": "hello case",
+     "vars": {
+      "word": "hello"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "hello"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 1,
+    "vars": {
+     "word": "hello"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 0
+   },
+   {
+    "cost": 0,
+    "error": "Expected output to contain \"Say\"",
+    "gradingResult": {
+     "pass": false,
+     "score": 0,
+     "reason": "Expected output to contain \"Say\"",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": false,
+       "score": 0,
+       "reason": "Expected output to contain \"Say\"",
+       "assertion": {
+        "type": "contains",
+        "value": "Say"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "45bf6793-19bc-4943-9fef-beab67056504",
+    "latencyMs": 12,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Reply politely: bye",
+     "label": "Reply politely: {{word}}"
+    },
+    "promptId": "1d7a7a875b7768847318f7866586c4f00ea71828949c76fe9f601e4e5077aa57",
+    "promptIdx": 1,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Reply politely: bye",
+     "raw": "Reply politely: bye",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 0,
+    "success": false,
+    "testCase": {
+     "vars": {
+      "word": "bye"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "Say"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 2,
+    "vars": {
+     "word": "bye"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 1
+   },
+   {
+    "cost": 0,
+    "gradingResult": {
+     "pass": true,
+     "score": 1,
+     "reason": "All assertions passed",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": true,
+       "score": 1,
+       "reason": "Assertion passed",
+       "assertion": {
+        "type": "contains",
+        "value": "Say"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "8d7fc53b-1267-468a-b0ea-ec4159777630",
+    "latencyMs": 11,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Say bye",
+     "label": "Say {{word}}"
+    },
+    "promptId": "e996c5eb79c18488afdec350cbaf8d513b163aaedfda5837600241ebc50780ce",
+    "promptIdx": 0,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Say bye",
+     "raw": "Say bye",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 1,
+    "success": true,
+    "testCase": {
+     "vars": {
+      "word": "bye"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "Say"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 2,
+    "vars": {
+     "word": "bye"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 0
+   },
+   {
+    "cost": 0,
+    "error": "Expected output to contain \"Say\"",
+    "gradingResult": {
+     "pass": false,
+     "score": 0,
+     "reason": "Expected output to contain \"Say\"",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": false,
+       "score": 0,
+       "reason": "Expected output to contain \"Say\"",
+       "assertion": {
+        "type": "contains",
+        "value": "Say"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "1703b945-7028-4070-80bb-c1396bc3eb3c",
+    "latencyMs": 13,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Reply politely: bye",
+     "label": "Reply politely: {{word}}"
+    },
+    "promptId": "1d7a7a875b7768847318f7866586c4f00ea71828949c76fe9f601e4e5077aa57",
+    "promptIdx": 1,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Reply politely: bye",
+     "raw": "Reply politely: bye",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 0,
+    "success": false,
+    "testCase": {
+     "vars": {
+      "word": "bye"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "Say"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 3,
+    "vars": {
+     "word": "bye"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 1
+   },
+   {
+    "cost": 0,
+    "gradingResult": {
+     "pass": true,
+     "score": 1,
+     "reason": "All assertions passed",
+     "namedScores": {},
+     "tokensUsed": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0,
+      "cached": 0,
+      "numRequests": 0
+     },
+     "componentResults": [
+      {
+       "pass": true,
+       "score": 1,
+       "reason": "Assertion passed",
+       "assertion": {
+        "type": "contains",
+        "value": "Say"
+       }
+      }
+     ],
+     "assertion": null
+    },
+    "id": "3c63b0bb-24ec-409f-8ba8-4aba90230e27",
+    "latencyMs": 12,
+    "namedScores": {},
+    "prompt": {
+     "raw": "Say bye",
+     "label": "Say {{word}}"
+    },
+    "promptId": "e996c5eb79c18488afdec350cbaf8d513b163aaedfda5837600241ebc50780ce",
+    "promptIdx": 0,
+    "provider": {
+     "id": "echo",
+     "label": ""
+    },
+    "response": {
+     "output": "Say bye",
+     "raw": "Say bye",
+     "cost": 0,
+     "cached": false,
+     "tokenUsage": {
+      "total": 0,
+      "prompt": 0,
+      "completion": 0
+     },
+     "isRefusal": false,
+     "metadata": {}
+    },
+    "score": 1,
+    "success": true,
+    "testCase": {
+     "vars": {
+      "word": "bye"
+     },
+     "assert": [
+      {
+       "type": "contains",
+       "value": "Say"
+      }
+     ],
+     "options": {},
+     "metadata": {}
+    },
+    "testIdx": 3,
+    "vars": {
+     "word": "bye"
+    },
+    "metadata": {
+     "_promptfooFileMetadata": {}
+    },
+    "failureReason": 0
+   }
+  ],
+  "stats": {
+   "successes": 6,
+   "failures": 2,
+   "errors": 0,
+   "tokenUsage": {
+    "prompt": 0,
+    "completion": 0,
+    "cached": 0,
+    "total": 0,
+    "numRequests": 8,
+    "completionDetails": {
+     "reasoning": 0,
+     "acceptedPrediction": 0,
+     "rejectedPrediction": 0
+    },
+    "assertions": {
+     "total": 0,
+     "prompt": 0,
+     "completion": 0,
+     "cached": 0,
+     "numRequests": 0,
+     "completionDetails": {
+      "reasoning": 0,
+      "acceptedPrediction": 0,
+      "rejectedPrediction": 0
+     }
+    }
+   }
+  }
+ },
+ "config": {},
+ "shareableUrl": null
+}

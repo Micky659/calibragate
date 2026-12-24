@@ -60,7 +60,7 @@ CHOICES = {
     "lambda": ("per_arm", "joint"), "interval": ("t", "betting"), "sequential": ("asym", "obf", "pocock", "cs"),
 }
 GRADER_KEYS = {"type", "provider", "model", "base_url", "api_key_env", "temperature", "effort", "samples",
-               "rubric", "function", "max_flip_rate", "probe_sample", "probes"}
+               "rubric", "function", "max_flip_rate", "probe_sample", "probes", "exact", "graded_by"}
 FAIL_ON = {"regression", "contract", "judge", "inconclusive"}
 
 
@@ -427,6 +427,26 @@ def diff_gate(base: dict[str, Any], pr: dict[str, Any], prefix: str = "") -> lis
     return out
 
 
+def _grader_code_changes(data: dict[str, Any], commit: str, cwd: Path) -> list[str]:
+    """A Python grader lives in the repository, so the pull request could edit it: compare its file with the base's."""
+    grader = data.get("grader") or data.get("judge") or {}
+    top = git("rev-parse", "--show-toplevel", cwd=cwd)
+    if grader.get("type") != "python" or not grader.get("function") or not top:
+        return []
+    mod = str(grader["function"]).split(":", 1)[0].replace(".", "/")
+    for folder in dict.fromkeys((Path.cwd(), cwd.parent, Path(top.strip()))):
+        for name in (f"{mod}.py", f"{mod}/__init__.py", f"src/{mod}.py"):
+            rel = repo_relative(folder / name, cwd)
+            old = show(commit, rel, cwd) if rel else None
+            if old is None:
+                continue
+            path = folder / name
+            new = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+            return [] if old.splitlines() == new.splitlines() else [
+                f"the grader's code changed: {rel} (this run used the new version)"]
+    return []
+
+
 def anchor(config_path: Path, plumb: Plumbing, ref: str, workdir: Path) -> ProtocolDiff:
     """Fetch the merge-base versions of the protocol files into `workdir` and diff the PR's copies.
     Missing files on the base branch (first adoption) are not a change."""
@@ -482,5 +502,6 @@ def anchor(config_path: Path, plumb: Plumbing, ref: str, workdir: Path) -> Proto
             diff.add("judgments", diff_append_only(base_text, pr_text, "cached grader verdicts"))
         elif kind == "contract" and yaml.safe_load(base_text) != yaml.safe_load(pr_text or "{}"):
             diff.add("contract", ["the behavioural contract changed"])
+    diff.add("grading_rule", _grader_code_changes(base_data, commit, cwd))
     diff.changed = any(not r.startswith(("not a git", f"{rel_cfg} does not exist")) for r in diff.reasons)
     return diff

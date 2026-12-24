@@ -2,7 +2,7 @@
 
 Zero configuration beyond evals/gate.toml:
 
-    pytest --calibragate                      # grades evals/runs/pr.jsonl against evals/runs/main.jsonl
+    pytest --calibragate                      # compares evals/run.jsonl with main's, like `cg check`
     pytest --calibragate --cg-baseline main.jsonl --cg-candidate pr.jsonl
 
 adds one test item, `calibragate::gate`, and makes the session exit with CalibraGate's exit code (1 REGRESSION,
@@ -10,8 +10,8 @@ adds one test item, `calibragate::gate`, and makes the session exit with Calibra
 
 Per test:
 
-    @pytest.mark.agent_eval(agent="app.agent:run", cassette="evals/runs/pr.jsonl",
-                            baseline="evals/runs/main.jsonl", min_calibrated_pass=0.85)
+    @pytest.mark.agent_eval(agent="app.agent:run", cassette="evals/run.jsonl",
+                            baseline="main.jsonl", min_calibrated_pass=0.85)
     def test_support_agent(agent_run):
         ...                                   # with `baseline`, the gate verdict is asserted automatically
 
@@ -37,8 +37,8 @@ EXIT_KEY = pytest.StashKey[int]()
 def pytest_addoption(parser: pytest.Parser) -> None:
     g = parser.getgroup("calibragate", "CalibraGate merge gate")
     g.addoption("--calibragate", action="store_true", help="add the CalibraGate gate as a test and exit with its code")
-    g.addoption("--cg-baseline", default=None, help="baseline cassette (default: evals/runs/main.jsonl)")
-    g.addoption("--cg-candidate", default=None, help="candidate cassette (default: evals/runs/pr.jsonl)")
+    g.addoption("--cg-baseline", default=None, help="baseline cassette (default: found as `cg check` does)")
+    g.addoption("--cg-candidate", default=None, help="candidate cassette (default: found as `cg check` does)")
     g.addoption("--cg-config", default=None, help="evals/gate.toml or calibragate.yaml (default: auto-detect)")
 
 
@@ -56,9 +56,12 @@ class GateItem(pytest.Item):
 
         opt = self.config.getoption
         root = Path(str(self.config.rootpath))
-        base = opt("--cg-baseline") or str(root / "evals" / "runs" / "main.jsonl")
-        cand = opt("--cg-candidate") or str(root / "evals" / "runs" / "pr.jsonl")
-        args = ["check", base, cand, "--receipt-sims", "500"]
+        old = [root / "evals" / "runs" / n for n in ("main.jsonl", "pr.jsonl")]
+        if opt("--cg-baseline") or opt("--cg-candidate") or all(p.exists() for p in old):
+            runs = [opt("--cg-baseline") or str(old[0]), opt("--cg-candidate") or str(old[1])]
+        else:
+            runs = []  # `check` finds evals/run.jsonl and main's version of it
+        args = ["check", *runs, "--receipt-sims", "500"]
         if opt("--cg-config"):
             args += ["--config", opt("--cg-config")]
         code = main(args)

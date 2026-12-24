@@ -330,7 +330,7 @@ def _tree_of(paths: list[str], repo: str | Path) -> bytes:
             return b""
         real = Path(repo, where.stdout.decode().strip())
         if real.exists():
-            shutil.copyfile(real, index)
+            shutil.copy2(real, index)  # with its mtime: git needs it to notice edits made right after a commit
         git("add", "-A", "--", *paths)
         rows = [r.split(b"\t", 1) for r in git("ls-files", "-s", "-z", "--", *paths).stdout.split(b"\0") if r]
         return b"\n".join(b" ".join(meta.split()[:2]) + b" " + path for meta, path in rows)

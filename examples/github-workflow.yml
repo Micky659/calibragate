@@ -1,7 +1,7 @@
 # Copy to .github/workflows/agent-gate.yml (or run `calibragate init`, which writes this for you).
-# The PR ships its own re-recorded cassette (evals/runs/pr.jsonl). The Action replays it offline to prove it matches
+# The PR ships its own recording (evals/run.jsonl, from `cg record`). The Action replays it offline to prove it matches
 # the code, reads main's copy of the same file as the baseline, grades the PR under main's evals/gate.toml, and
-# comments on the PR. No model API key is needed in CI.
+# comments on the PR. The first PR, when main has no recording yet, only sets the baseline. No model API key is needed in CI.
 name: agent-gate
 on:
   pull_request:
@@ -21,12 +21,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e .  # your agent, so the freshness replay can import it
-      - uses: Micky659/calibragate@v0.3.0
+      - uses: Micky659/calibragate@v0.5.0
         with:
-          candidate: evals/runs/pr.jsonl
+          candidate: evals/run.jsonl
           agent: app.agent:run
           cases: evals/cases.yaml
-          fix-hint: "run `make record` and commit evals/runs/pr.jsonl"
+          fix-hint: "run `cg record` and commit evals/run.jsonl"
 
 # Protect the rules: add to .github/CODEOWNERS
 #   /evals/                 @your-team

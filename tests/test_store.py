@@ -112,6 +112,22 @@ def test_fingerprint_survives_the_commit(repo):
     assert agent_fingerprint(["."]) != before
 
 
+def test_fingerprint_sees_an_edit_in_the_second_of_the_commit(repo):
+    """Git trusts size and mtime unless the index is as old as the file; a copy of the index with a new mtime hid it."""
+    import os
+    import time
+
+    agent, then = repo / "agent.py", int(time.time()) - 100
+    agent.write_text("PROMPT = 'v1'\n", encoding="utf-8")
+    os.utime(agent, (then, then))
+    _git(repo, "add", "-A")
+    os.utime(repo / ".git" / "index", (then, then))
+    before = agent_fingerprint(["."])
+    agent.write_text("PROMPT = 'v2'\n", encoding="utf-8")  # same size, same second
+    os.utime(agent, (then, then))
+    assert agent_fingerprint(["."]) != before
+
+
 def test_pointer_file_pins_one_recording(repo, capsys):
     run = record(tc.agent, tc.CASES, "main")
     run.save("run.jsonl")

@@ -20,9 +20,9 @@ ICON = {"PASS": "🟢", "REGRESSION": "🔴", "NOT_ENOUGH_EVIDENCE": "🟡", "IN
 TITLE = {"PASS": "Safe to merge", "REGRESSION": "Worse than main", "NOT_ENOUGH_EVIDENCE": "Not enough evidence yet",
          "INCONCLUSIVE": "Not enough evidence yet", "JUDGE_UNTRUSTED": "Grader not trusted",
          "CONTRACT_VIOLATION": "Breaks a rule it used to follow", "PROTOCOL_CHANGE": "Changes its own grading",
-         "ADVISORY": "Looks fine, unchecked (advisory)", "ENVIRONMENT_DRIFT": "The model behind the agent changed"}
+         "ADVISORY": "Unchecked result (advisory)", "ENVIRONMENT_DRIFT": "The model behind the agent changed"}
 METHOD = {"ppi": "corrected with human labels drawn from both runs", "rg": "corrected with a shared calibration set",
-          "raw": "AI grader only, not checked by a human"}
+          "raw": "AI grader only, not checked by a human", "exact": "pass/fail as recorded; no AI grader to correct"}
 # Exactly one next step per outcome (rule 3). Commands a maintainer can type in the PR thread come after it.
 WHAT_NOW = {
     "PASS": "Nothing to do.",
@@ -135,6 +135,41 @@ def _cell(x: Any) -> str:
     return str(x).replace("\r", " ").replace("\n", " ").replace("<", "&lt;").strip()
 
 
+def too_coarse(r: dict[str, Any]) -> str | None:
+    """Say it when the test set could not have passed even an identical agent; otherwise people re-run or give up."""
+    res = r.get("resolution") or {}
+    if r["verdict"] not in ("NOT_ENOUGH_EVIDENCE", "ADVISORY") or not res.get("too_coarse"):
+        return None
+    return (f"This test set has a margin of error of about ±{100 * res['half_width']:.0f} points, so it cannot confirm a limit "
+            f"of {100 * r['margin']:.0f} points, even for a change that does nothing. More runs or cases shrink it.")
+
+
+def _usd(m: dict[str, Any]) -> str:
+    return f"${1000 * m['cost_mean']:,.2f}" if m["cost_mean"] else "–"
+
+
+def wanted_next(r: dict[str, Any]) -> str:
+    """The one next step for this verdict (rule 3)."""
+    v = r["verdict"]
+    na = (r.get("outcome") or {}).get("next_action")
+    step = WHAT_NOW.get(v, "")
+    if "{cheapest}" in step:
+        step = step.format(cheapest=(f"Cheapest way to settle it: {na['plain']}" if na else "Add evidence"))
+    skipped = sum((((r.get("judge") or {}).get("labels") or {}).get("interval_effect") or {}).get("skipped", {}).values())
+    if skipped and v == "NOT_ENOUGH_EVIDENCE":
+        return f"Finish grading: {skipped} of the drawn answers have no grade yet. Run the same `cg label` command again."
+    source = (r["cand"].get("meta") or {}).get("imported_from")
+    if source and v in ("ADVISORY", "JUDGE_UNTRUSTED"):
+        ai = ("grade about 12 answers yourself: `cg label` with the same files" if (r["cand"]["meta"]).get("has_outputs")
+              else "add the answers in an `output` column, then grade a few with `cg label`")
+        return f"If code or a person decided pass or fail, add `--graded-by code` (or `human`). If an AI did, {ai}."
+    if source and v == "REGRESSION":
+        return "Fix the change, starting with the cases that got worse."
+    if source and v == "NOT_ENOUGH_EVIDENCE":
+        return step.split(". Re-running")[0] + "."
+    return step
+
+
 def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
     e, dec, m = r["estimate"], r["decision"], r["metrics"]
     v = r["verdict"]
@@ -142,12 +177,15 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
                              "plain_language": dec.get("reason", ""), "next_action": None, "certifying": False}
     level = round(100 * (1 - 2 * r.get("alpha", 0.025)))
     badge = "blocks merge" if o["blocking"] else "does not block"
-    calibrated = r["method"] != "raw"
+    calibrated = r["calibrated"]
     head = MARKER + (" " + state_marker(r["looks_state"]) if r.get("looks_state") else "")
     lines = [head, f"## {ICON.get(v, '')} {TITLE.get(v, v)} · `{v}` · {badge}", ""]
     # rule 1: the decision in words. Rule 4: scope, and calibration status when unchecked, can't be removed.
     status = "" if calibrated else " The AI grader has not been checked by a human."
     lines += [f"**{o['plain_language']}** This verdict holds {_scope(r)}.{status}", ""]
+    coarse = too_coarse(r)
+    if coarse:
+        lines += [coarse, ""]
     # rule 2: "N out of 100" and the worst case
     what = "pass" if calibrated else "pass by the AI grader's judgement"
     worst = e["delta"]["lo"]
@@ -162,11 +200,7 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
     cause = _cause(r) if v in ("REGRESSION", "CONTRACT_VIOLATION", "NOT_ENOUGH_EVIDENCE") else None
     if cause and (r.get("case_status") or {}).get("regressed", 0):
         lines += ["", f"**Where it broke:** {cause}"]
-    na = o.get("next_action")
-    step = WHAT_NOW.get(v, "")
-    if "{cheapest}" in step:
-        step = step.format(cheapest=(f"Cheapest way to settle it: {na['plain']}" if na else "Add evidence"))
-    lines += ["", f"**Next step:** {step}"]
+    lines += ["", f"**Next step:** {wanted_next(r)}"]
     cmds = COMMANDS.get(v)
     if cmds and o["blocking"] or v in ("ADVISORY",):
         lines += [""] + [f"- {c}" for c in (cmds or [])]
@@ -197,24 +231,34 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
                       "asking is counted: each new look gets a smaller error budget."]
     b, c = m["base"], m["cand"]
     ests = r["estimates"]
-    rows = [f"| AI-grader pass rate | {_p(ests['raw_base']['estimate'])} | {_p(ests['raw_cand']['estimate'])} | "
+    exact = bool(r.get("exact"))
+    rows = [] if exact else [
+            f"| AI-grader pass rate | {_p(ests['raw_base']['estimate'])} | {_p(ests['raw_cand']['estimate'])} | "
             f"{_delta_cell(ests['raw_delta'])} |"]
     if calibrated:
-        rows.insert(0, f"| **True pass rate** | {_p(e['base']['estimate'])} | {_p(e['cand']['estimate'])} | "
+        rows.insert(0, f"| **{'Pass rate' if exact else 'True pass rate'}** | {_p(e['base']['estimate'])} | {_p(e['cand']['estimate'])} | "
                        f"{_delta_cell(e['delta'])} |")
     lines += ["", f"| | `{r['base']['label']}` (main) | `{r['cand']['label']}` (PR) | change |", "|---|---:|---:|---:|",
-              *rows,
-              f"| Tokens per run | {b['tokens_mean']:,.0f} | {c['tokens_mean']:,.0f} | {_rel(b['tokens_mean'], c['tokens_mean'])} |",
-              f"| Cost per 1k runs | ${1000 * b['cost_mean']:,.2f} | ${1000 * c['cost_mean']:,.2f} | "
-              f"{_rel(b['cost_mean'], c['cost_mean'])} |",
-              f"| Latency p95 | {b['latency_p95']:,.0f} ms | {c['latency_p95']:,.0f} ms | "
-              f"{_rel(b['latency_p95'], c['latency_p95'])} |"]
+              *rows]
+    if b["tokens_mean"] or c["tokens_mean"]:
+        lines.append(f"| Tokens per run | {b['tokens_mean']:,.0f} | {c['tokens_mean']:,.0f} | "
+                     f"{_rel(b['tokens_mean'], c['tokens_mean'])} |")
+        if b["cost_mean"] or c["cost_mean"]:
+            lines.append(f"| Cost per 1k runs | {_usd(b)} | {_usd(c)} | {_rel(b['cost_mean'], c['cost_mean'])} |")
+        else:  # $0.00 would read as "free"
+            lines.append("| Cost per 1k runs | – | – | add `[pricing]` for this model |")
+    if b["latency_p95"] >= 1 or c["latency_p95"] >= 1:
+        lines.append(f"| Latency p95 | {b['latency_p95']:,.0f} ms | {c['latency_p95']:,.0f} ms | "
+                     f"{_rel(b['latency_p95'], c['latency_p95'])} |")
     if r.get("ground_truth"):
         lines.append(f"| _Ground truth (demo)_ | {_p(r['ground_truth']['base'])} | {_p(r['ground_truth']['cand'])} | "
                      f"{_pts(r['ground_truth']['delta'])} |")
     cs = r.get("case_status") or {}
     lines += ["", f"Cases: {cs.get('regressed', 0)} regressed · {cs.get('improved', 0)} improved · "
                   f"{cs.get('flaky', 0)} flaky · {cs.get('same_fail', 0)} fail on both."]
+    from .terminal import missing
+
+    lines += [f"⚠️ {x}." for x in missing(r)]
     for x in [x for x in ((r.get("contract") or {}).get("usage_shift") or {}).get("tools", []) if x["significant"]]:
         verb = "stopped calling" if x["cand"] < 0.05 <= x["base"] else "started calling" if x["base"] < 0.05 <= x[
             "cand"] else "changed how often it calls"
@@ -225,7 +269,7 @@ def render_markdown(r: dict[str, Any], report_url: str | None = None) -> str:
                f"({r.get('estimand', 'population')} estimand), paired by case; {r['cases_paired']} cases × "
                f"{r['cand']['repeats']} runs.",
                f"- Interval: {_pts(e['delta']['lo'])} to {_pts(e['delta']['hi'])} ({level}% confidence), "
-               f"{METHOD.get(r['method'], r['method'])}.",
+               f"{METHOD['exact'] if exact else METHOD.get(r['method'], r['method'])}.",
                f"- Rule: PASS if the lower bound ≥ −{100 * r['margin']:.0f} pts; REGRESSION if the upper bound < 0; "
                f"otherwise not enough evidence. Statistical verdict: **{dec['verdict']}** ({dec['reason']}).",
                f"- Estimator: {r['method_reason']}."]

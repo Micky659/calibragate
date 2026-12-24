@@ -7,7 +7,7 @@ branding:
 
 inputs:
   candidate:
-    description: "The PR's recording, relative to working-directory: JSONL, OTLP JSON, or a pointer file written by `cg x store put --ref` (the recording itself then lives on the orphan branch calibragate/data)"
+    description: "The PR's recording, relative to working-directory: JSONL, a results table (CSV, JSON, JUnit XML; add `--graded-by` in args), OTLP JSON, or a pointer file written by `cg x store put --ref` (the recording itself then lives on the orphan branch calibragate/data)"
     required: true
   baseline:
     description: "Main's cassette. Default: the same path read from the base branch (git show origin/<base>:<candidate>)"
@@ -58,8 +58,8 @@ inputs:
     description: "Post or update a sticky PR comment on every outcome, errors included (needs pull-requests: write)"
     default: "true"
   version:
-    description: "pip requirement to install, e.g. \"calibragate==0.4.1\" or \"git+https://github.com/OWNER/calibragate@<sha>\""
-    default: "calibragate==0.4.1"
+    description: "pip requirement to install, e.g. \"calibragate==0.5.0\" or \"git+https://github.com/OWNER/calibragate@<sha>\""
+    default: "calibragate==0.5.0"
   working-directory:
     description: "Directory the paths above are relative to"
     default: "."
@@ -141,6 +141,7 @@ runs:
         #    nothing to compare: only check that the recording is fresh.
         base="$CG_BASELINE"
         nobase=""
+        first=""
         if [ -z "$base" ] && { [ -z "$ref" ] || [ "$ref" = "none" ]; }; then nobase=1; fi
         if [ -n "$nobase" ]; then
           if [ -n "$CG_AGENT" ] && [ "$CG_FRESHNESS" != "off" ]; then
@@ -158,9 +159,16 @@ runs:
           echo "code=0" >> "$GITHUB_OUTPUT"; exit 0
         fi
         if [ -z "$base" ]; then
-          base="$out/baseline.jsonl"
-          if ! git show "$ref:./$CG_CANDIDATE" > "$base" 2> "$out/error.log"; then
-            echo "could not read $CG_CANDIDATE from $ref (is fetch-depth: 0 set on actions/checkout?)" >> "$out/error.log"
+          base="$out/baseline.${CG_CANDIDATE##*.}"
+          if ! git rev-parse -q --verify "$ref^{commit}" > /dev/null; then
+            echo "the base branch $ref is not in this checkout: set fetch-depth: 0 on actions/checkout" > "$out/error.log"
+            echo "code=66" >> "$GITHUB_OUTPUT"; exit 0
+          elif [ ! -f "$CG_CANDIDATE" ]; then
+            echo "$CG_CANDIDATE does not exist in this pull request: run cg record and commit it" > "$out/error.log"
+            echo "code=66" >> "$GITHUB_OUTPUT"; exit 0
+          elif ! git cat-file -e "$ref:./$CG_CANDIDATE" 2> /dev/null; then
+            first=1  # nothing to compare with yet: this pull request brings the first recording
+          elif ! git show "$ref:./$CG_CANDIDATE" > "$base" 2> "$out/error.log"; then
             echo "code=66" >> "$GITHUB_OUTPUT"; exit 0
           fi
         fi
@@ -172,6 +180,13 @@ runs:
             --md "$out/stale.md" --fix-hint "$CG_FIX" --run-url "$url" 2> >(tee "$out/error.log" >&2)
           code=$?
           if [ "$code" -ne 0 ]; then echo "code=$code" >> "$GITHUB_OUTPUT"; exit 0; fi
+        fi
+
+        if [ -n "$first" ]; then
+          printf '%s\n%s\n\n%s\n' "<!-- calibragate:report -->" "### ⚪ CalibraGate: this sets the baseline" \
+            "The base branch has no \`$CG_CANDIDATE\` yet, so there is nothing to compare. Merge this, and every later pull request is compared with it." \
+            > "$out/nobase.md"
+          echo "code=0" >> "$GITHUB_OUTPUT"; exit 0
         fi
 
         # 3. the gate. Looks are counted by distinct evidence: the state lives in the previous sticky comment, so a
