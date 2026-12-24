@@ -1,5 +1,5 @@
 name: CalibraGate
-description: Statistically honest merge gate for AI agents. Grades a PR's recorded run against main's under main's rules, comments on the PR and uploads a report.
+description: Statistically honest merge gate for AI agents. Grades a PR run against main's rules, comments, and uploads a report.
 author: Akshat Kothari
 branding:
   icon: activity
