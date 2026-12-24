@@ -35,8 +35,6 @@ def _make_console() -> Console:
 
 
 console = _make_console()
-COLORS = {"PASS": "green", "REGRESSION": "red", "INCONCLUSIVE": "magenta", "NOT_ENOUGH_EVIDENCE": "magenta",
-          "ADVISORY": "yellow", "JUDGE_UNTRUSTED": "red", "CONTRACT_VIOLATION": "red", "PROTOCOL_CHANGE": "cyan"}
 
 
 def _progress(desc: str) -> tuple[Progress, Any]:
@@ -90,36 +88,62 @@ def cmd_demo(args: argparse.Namespace) -> int:
                             "question every reviewer asks: did it get worse?\nEverything runs offline with a simulated "
                             "model, judge and annotator.", border_style="cyan"))
     result = build_demo(out, log=lambda m: console.print(f"  [dim]•[/] {escape(str(m))}"))
-    _print_result(result)
+    _print_result(result, args.details)
     report = (out / "report.html").resolve()
     console.print(f"\n[bold]Report:[/] {escape(str(report))}\n[bold]PR comment:[/] {escape(str(out / 'summary.md'))}")
-    console.print("\nRe-run any step yourself, e.g.:\n"
-                  f"  calibragate check {out}/baseline.jsonl {out}/candidate.jsonl --config {out}/evals/gate.toml "
-                  f"--report {out}/report.html")
+    console.print("\nNow with your own results, two files with a case id and a pass/fail column:\n"
+                  "  cg check before.csv after.csv", highlight=False)
     if args.open:
         webbrowser.open(report.as_uri())
     return 0
 
 
 def cmd_record(args: argparse.Namespace) -> int:
+    from .evaluate import Config
+    from .locate import RUN, on_default_branch
     from .redact import Redactor
     from .runner import record
     from .sdk import load_faults
 
-    cases = _cases(args.cases)
+    cfg = Config.load(args.config)
+    agent, cases_path = args.agent or cfg.agent, args.cases or cfg.cases
+    repeats, out = args.repeats or cfg.repeats, args.out or RUN
+    if not agent:
+        console.print("[red]usage error:[/] which agent? Name it (cg record module:function) or set agent in "
+                      "evals/gate.toml (cg init creates it)")
+        return 64
+    if not cases_path or not Path(cases_path).exists():
+        console.print(f"[red]missing file:[/] no test cases at {escape(str(cases_path or 'evals/cases.yaml'))}. "
+                      "cg init drafts some; cg add FILE imports them")
+        return 66
+    cases = _cases(cases_path)
+    if not cases:
+        console.print(f"[red]nothing to record:[/] {escape(str(_rel(cases_path)))} has no finished cases. Replace TODO in "
+                      "`input` and `expected`, then run this again")
+        return 65
+    n = len(cases) * repeats
+    console.print(f"[dim]running {escape(agent)} {n} times ({len(cases)} cases × {repeats}); this calls your model[/]")
     prog, cb = _progress("recording")
     with prog:
-        run = record(args.agent, cases, args.label or Path(args.out).stem, args.repeats, load_faults(args.faults),
+        run = record(agent, cases, args.label or Path(out).stem, repeats, load_faults(args.faults),
                      progress=cb, workers=args.workers)
+    errors = sum(1 for t in run.traces if t.error)
+    if errors == len(run.traces):  # a broken setup, not a bad agent: do not save it as a baseline
+        console.print(f"[red]not saved:[/] every run failed. The first error: {escape(str(run.traces[0].error)[:300])}")
+        return 65
     if not args.no_redact:
         r = Redactor()
         r.run(run)
         if r.counts:
             console.print(f"redacted: {', '.join(f'{k}×{v}' for k, v in sorted(r.counts.items()))}")
-    run.save(args.out)
-    errors = sum(1 for t in run.traces if t.error)
-    console.print(f"[green]✓[/] recorded {len(run.traces)} traces ({len(cases)} cases × {args.repeats}) → {escape(str(args.out))}"
-                  + (f"  [yellow]{errors} agent errors[/]" if errors else ""))
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    run.save(out)
+    console.print(f"[green]✓[/] recorded {len(run.traces)} runs → {escape(str(out))}"
+                  + (f"  [yellow]{errors} ended in an error; they count as failures[/]" if errors else ""))
+    if args.out is None:
+        first = on_default_branch(Path.cwd())
+        console.print("[bold]Next[/]  " + ("commit it: this is the baseline. Then change your agent on a branch and run cg "
+                                           "record again" if first else "cg check"))
     return 0
 
 
@@ -521,10 +545,13 @@ def cmd_import_graded(args: argparse.Namespace) -> int:
 
 
 def _import_graded(args: argparse.Namespace) -> int:
-    from . import adapters
+    from . import adapters, results
 
-    run = (adapters.import_inspect(args.path, args.label, args.scorer) if args.format == "inspect"
-           else adapters.import_evalshift(args.path, args.label, args.role, args.scorer))
+    if args.format == "auto":
+        run = results.load(args.path, args.label)
+    else:
+        run = (adapters.import_inspect(args.path, args.label, args.scorer) if args.format == "inspect"
+               else adapters.import_evalshift(args.path, args.label, args.role, args.scorer))
     run.save(args.out)
     if not any(t.root is not None and t.root.attributes.get(adapters.IMPORTED) is not None for t in run.traces):
         console.print(f"[yellow]!![/] {len(run.traces)} sample(s) imported as {escape(args.out)}, but the source has no "
@@ -763,11 +790,12 @@ def cmd_label(args: argparse.Namespace) -> int:
     cfg = _cfg(args)
     if args.import_csv:
         n = import_csv(args.import_csv, cfg.labels, by=args.by or "")
+        if not n:
+            console.print(f"[red]nothing imported:[/] no row in {escape(str(args.import_csv))} has a grade. Fill the 'human' "
+                          "column with 1 (correct), 0 (wrong) or ? (unsure)")
+            return 65
         console.print(f"[green]✓[/] imported {n} label(s) into {escape(str(cfg.labels))}")
         return 0
-    if not (args.baseline and args.candidate):
-        console.print("[red]error:[/] give two runs (`calibragate label BASE.jsonl PR.jsonl`) or --import FILE.csv")
-        return 64
     return _sample_and_label(args, cfg)
 
 
@@ -776,9 +804,18 @@ def _sample_and_label(args: argparse.Namespace, cfg: Any) -> int:
     from .evaluate import _quality_from
     from .judge import Judge
     from .labels import export_csv, label_interactively, load_labels, pending, record_draws, sample_items
-    from .model import RunSet
+    from .onboard import grade_imported, load_pair, options
 
-    base, cand = RunSet.load(args.baseline), RunSet.load(args.candidate)
+    pair = load_pair(args.baseline, args.candidate, options(args))
+    base, cand = pair.base, pair.cand
+    for note in pair.notes:
+        console.print(f"[dim]{escape(note)}[/]")
+    if not all(r.meta.get("has_outputs", True) for r in (base, cand)):
+        console.print("[red]nothing to grade:[/] these files hold no answers. Add an `output` column with what the agent "
+                      "said")
+        return 65
+    if pair.imported:
+        cfg, _ = grade_imported(cfg, pair, "ai" if not cfg.grader_set else None)
     judge = Judge(cfg.judge, cfg.judgments)
     verdicts = judge_all(judge, [base, cand])
     quality = None
@@ -804,8 +841,8 @@ def _sample_and_label(args: argparse.Namespace, cfg: Any) -> int:
         return 0
     if args.csv:
         export_csv(todo, args.csv)
-        console.print(f"[green]✓[/] {escape(str(args.csv))}: fill the 'human' column with 1, 0 or ?, then "
-                      f"`calibragate label --import {escape(str(args.csv))}`")
+        console.print(f"[green]✓[/] {escape(str(args.csv))}: fill the 'human' column with 1 (correct), 0 (wrong) or ? "
+                      f"(unsure), then `cg label --import {escape(str(args.csv))}`")
         return 0
     n = label_interactively(todo, cfg.labels, show_judge=args.show_judge, verdicts=verdicts, by=args.by or "")
     left = len(todo) - n
@@ -909,22 +946,32 @@ def cmd_check(args: argparse.Namespace, auto_anchor: bool = True) -> int:
     from . import gvr
     from .evaluate import evaluate
     from .judge import Judge
-    from .model import RunSet
     from .protocol import anchor
     from .report import render_html, render_markdown
 
     if getattr(args, "model", None):
         return cmd_model_check(args)
-    if args.baseline is None:
-        console.print("[red]usage error:[/] check needs BASE and PR runs (or --model NEW for a model switch)")
-        return 64
-    if args.candidate is None:  # 0.2 form: `calibragate check RUN --contract contract.yaml`
+    from . import onboard
+
+    if args.baseline and args.candidate is None and args.contract and not args.agent:  # 0.2: check RUN --contract FILE
         console.print("[dim]`check RUN --contract` is now `check-contract`; running that.[/]")
         args.input = args.baseline
         return cmd_check_contract(args)
     cfg = _cfg(args)
     if getattr(args, "until", None) == "decided":
+        if args.baseline is None or args.candidate is None:
+            console.print("[red]usage error:[/] --until decided needs both runs: cg check BASE PR --until decided")
+            return 64
         return _check_until(args, cfg)
+    pair = onboard.load_pair(args.baseline, args.candidate, onboard.options(args), args.baseline_label,
+                             args.candidate_label)
+    args.baseline, args.candidate = pair.base_path, pair.cand_path
+    for note in pair.notes:
+        console.print(f"[dim]{escape(note)}[/]")
+    if args.graded_by and not pair.imported:
+        console.print("[red]usage error:[/] --graded-by is for tables of results. These are recordings: [grader] in "
+                      "evals/gate.toml decides who grades them", markup=True)
+        return 64
     diff = None
     ref = _base_ref(args, auto_anchor)
     from . import bot as _bot
@@ -953,10 +1000,17 @@ def cmd_check(args: argparse.Namespace, auto_anchor: bool = True) -> int:
         if diff.changed:
             console.print(f"[cyan]protocol change:[/] {escape('; '.join(diff.reasons[:4]))}. Grading under the rules "
                           f"at {diff.commit[:12]}.")
-    base, cand = RunSet.load(args.baseline, args.baseline_label), RunSet.load(args.candidate, args.candidate_label)
+    base, cand = pair.base, pair.cand
+    if pair.imported:
+        cfg, who = onboard.grade_imported(cfg, pair, args.graded_by)
+        if who:
+            console.print(f"[yellow]![/] {escape(who)}")
+    _lock_warning(cfg)
     judge = Judge(cfg.judge, cfg.judgments, offline=True if args.offline else None)
     blame = None
-    if args.blame_file:
+    if pair.imported:
+        pass  # a table has no steps to blame
+    elif args.blame_file:
         blame = _load_blame(args.blame_file, base, cand, judge)
     elif args.agent or args.blame:
         blame = _blame(args, base, cand, judge)
@@ -987,7 +1041,8 @@ def cmd_check(args: argparse.Namespace, auto_anchor: bool = True) -> int:
         result["agent_queries"] = {"count": int(args.agent_queries),
                                    "warning": int(args.agent_queries) >= 10}
     drawn = state.get("drawn") or []
-    if result["verdict"] in ("ADVISORY", "JUDGE_UNTRUSTED", "NOT_ENOUGH_EVIDENCE") and not drawn:
+    gradable = not result["exact"] and all(r.meta.get("has_outputs", True) for r in (base, cand))
+    if result["verdict"] in ("ADVISORY", "JUDGE_UNTRUSTED", "NOT_ENOUGH_EVIDENCE") and not drawn and gradable:
         from .blame import judge_all
 
         drawn = _bot.draw_for_thread(base, cand, judge_all(judge, [base, cand]),
@@ -1052,10 +1107,29 @@ def cmd_check(args: argparse.Namespace, auto_anchor: bool = True) -> int:
         Path(args.report).write_text(render_html(result), encoding="utf-8")
     if args.md:
         Path(args.md).write_text(render_markdown(result, args.report_url), encoding="utf-8")
-    _print_result(result)
+    _print_result(result, args.details)
+    if args.open and not args.report:
+        args.report = str(Path(tempfile.mkdtemp(prefix="calibragate-report-")) / "report.html")
+        Path(args.report).write_text(render_html(result), encoding="utf-8")
     if args.report:
-        console.print(f"\n[bold]report:[/] {escape(str(Path(args.report).resolve()))}")
+        console.print(f"[dim]report: {escape(str(Path(args.report).resolve()))}[/]")
+    if args.open:
+        webbrowser.open(Path(args.report).resolve().as_uri())
     return int(result["exit_code"]) if not args.no_fail else 0
+
+
+def _lock_warning(cfg: Any) -> None:
+    """grader.lock wins over the model in gate.toml; say so when they differ, or the edit looks ignored."""
+    from .golden import LOCK_FILE, read_lock
+    from .protocol import load_raw_config
+
+    if cfg.judge.type != "llm" or not cfg.path or not str(cfg.path).endswith(".toml"):
+        return
+    lock = read_lock(Path(cfg.path).parent / LOCK_FILE)
+    asked = (load_raw_config(Path(cfg.path)).get("grader") or {}).get("model")
+    if lock and asked and lock.get("model") not in (None, asked):
+        console.print(f"[yellow]![/] evals/gate.toml asks for the grader {escape(str(asked))}, but evals/{LOCK_FILE} pins "
+                      f"{escape(str(lock['model']))}, which is used. To switch, change it in both files")
 
 
 def _repo_context(cfg: Any, args: argparse.Namespace) -> dict[str, Any]:
@@ -1129,6 +1203,44 @@ def _replay_integrity(run: Any, report_path: str | None) -> dict[str, int]:
     return counts
 
 
+def cmd_status(args: argparse.Namespace) -> int:
+    from .onboard import next_step, status
+
+    items = status()
+    if not items:
+        console.print(WELCOME, highlight=False)
+        return 0
+    mark = {"ok": "[green]✓[/]", "warn": "[yellow]![/]", "todo": "[red]✗[/]"}
+    for i in items:
+        console.print(f" {mark[i.state]} {i.name:<13} {escape(i.text)}" + (
+            f"\n   {'':<13} [dim]{escape(i.fix)}[/]" if i.fix else ""), highlight=False)
+    console.print(f"\n[bold]Next[/]  {escape(next_step(items))}", highlight=False)
+    return 0
+
+
+def cmd_explain(args: argparse.Namespace) -> int:
+    from . import glossary
+
+    word = " ".join(args.term)
+    if not word:
+        console.print("[bold]Verdicts[/]")
+        for name, (code, meaning, _) in glossary.VERDICTS.items():
+            console.print(f"  {code:>2}  {name:<20} {escape(meaning.split('. ')[0].rstrip('.'))}", highlight=False)
+        console.print(f"\n[bold]Terms[/]\n  {', '.join(sorted(glossary.TERMS))}\n\ncg explain WORD tells you more",
+                      highlight=False)
+        return 0
+    got = glossary.lookup(word)
+    if got is None:
+        near = glossary.nearest(word)
+        console.print(f"no entry for {escape(repr(word))}" + (f"; did you mean {', '.join(near)}?" if near else
+                                                              ". cg explain lists them all"))
+        return 64
+    name, meaning, todo = got
+    console.print(f"[bold]{escape(name)}[/]\n{escape(meaning)}" + (f"\n[bold]What to do[/]  {escape(todo)}" if todo else ""),
+                  highlight=False)
+    return 0
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     """0.2 name of `check`; anchors the protocol only when --baseline-ref is given."""
     return cmd_check(args, auto_anchor=False)
@@ -1157,26 +1269,49 @@ def cmd_init(args: argparse.Namespace) -> int:
     root = Path(args.dir)
     det = detect(root)
     if det.framework:
-        console.print(f"detected [bold]{det.framework}[/] ({escape('; '.join(det.evidence[:3]))}); steps are named "
-                      f"from {det.step_source}")
+        console.print(f"found [bold]{det.framework}[/] ({escape('; '.join(det.evidence[:3]))})")
+    if args.agent or det.agent:
+        console.print(f"agent: [bold]{escape(str(args.agent or det.agent))}[/]"
+                      + ("" if args.agent else " (a guess; change it in evals/gate.toml and the workflow)"))
     else:
-        console.print("[dim]no agent framework detected: model calls are attributed to the calling file:line[/]")
+        console.print("[yellow]![/] no function found that takes one question and returns the answer. Name yours in "
+                      "evals/gate.toml and the workflow: agent = \"module:function\"")
+    cases = None
+    suite = next((root / n for n in ("promptfooconfig.yaml", "promptfooconfig.yml") if (root / n).exists()), None)
+    if suite and not (root / "evals" / "cases.yaml").exists():
+        import yaml
+
+        from .golden import import_promptfoo
+
+        found = import_promptfoo(suite)
+        if found:
+            cases = yaml.safe_dump({"cases": found}, sort_keys=False, allow_unicode=True)
+            console.print(f"cases: {len(found)} taken from {suite.name}")
     written = scaffold(root, profile=args.profile, agent=args.agent, provider=args.provider, model=args.model,
-                       workflow=not args.no_workflow, detection=det)
+                       workflow=not args.no_workflow, detection=det, cases=cases)
     for path, status in written:
         console.print(f"  {'[green]created[/]' if status == 'created' else '[dim]kept   [/]'} {escape(str(path))}")
-    if not args.model:
-        best, table = choose_grader(n_items=60)
-        console.print(f"\ngrader: [bold]{best['model']}[/], the lowest cost per effective labelled sample "
-                      f"(${best['usd_per_effective_label']:.3f}; pinned in evals/grader.lock)")
-        for row in table:
-            console.print(f"  [dim]{row['model']:<20} ρ≈{row['rho']:.2f}  ${row['usd_per_effective_label']:.3f} "
-                          f"per effective label[/]")
-    agent = args.agent or det.agent or "app.agent:run"
-    console.print(f"\nNext:\n  1. replace the ten TODO cases in evals/cases.yaml\n  2. `cg x record {agent} --cases "
-                  "evals/cases.yaml --out evals/runs/main.jsonl` on main, and again on your branch as pr.jsonl\n"
-                  "  3. `cg check evals/runs/main.jsonl evals/runs/pr.jsonl`\n"
-                  "  4. protect evals/ with CODEOWNERS (see the comment at the top of evals/gate.toml)")
+    from .protocol import load_raw_config
+
+    grader = load_raw_config(root / "evals" / "gate.toml").get("grader") or {}
+    todo = []
+    if not (args.agent or det.agent):
+        todo.append("name your agent in evals/gate.toml")
+    if grader.get("model") == "TODO":
+        todo.append("choose the grader's model in evals/gate.toml")
+    elif grader.get("type", "llm") == "llm":
+        best, _ = choose_grader(n_items=60)
+        why = "best value by list price" if grader.get("model") == best["model"] and not args.model else \
+            "the model your code already uses" if grader.get("model") == det.model else "your choice"
+        console.print(f"grader: [bold]{escape(str(grader.get('model')))}[/] ({why})")
+    if not cases:
+        todo.append("write your test cases in evals/cases.yaml (10 drafts are there; 3 are enough to try it)")
+    todo += ["cg record, then commit evals/ and .github/ on main: that is the baseline",
+             "change your agent on a branch, cg record again, then cg check"]
+    console.print("\n[bold]Next[/]")
+    for k, text in enumerate(todo, 1):
+        console.print(f"  {k}. {escape(text)}", highlight=False)
+    console.print("[dim]cg status shows where you are at any time[/]")
     return 0
 
 
@@ -1343,16 +1478,18 @@ def cmd_add(args: argparse.Namespace) -> int:
     if kind == "auto":
         from .golden import detect_suite
 
-        try:
-            RunSet.load(src)
-            kind = "trace"
-        except Exception:  # noqa: BLE001 - not a trace: try the eval-suite formats
-            kind = detect_suite(src)
+        kind = detect_suite(src)
+        if kind != "csv":
+            try:
+                if RunSet.load(src).traces:
+                    kind = "trace"
+            except Exception:  # noqa: BLE001 - not a trace: use the eval-suite formats
+                pass
     if kind != "trace":
         from . import golden
 
         imported = {"promptfoo": golden.import_promptfoo, "openai-evals": golden.import_openai_evals,
-                    "langfuse": golden.import_langfuse}[kind](src)
+                    "langfuse": golden.import_langfuse, "csv": golden.cases_from_table}[kind](src)
         for c in imported[:args.limit]:
             if c["id"] in ids:
                 continue
@@ -1362,8 +1499,11 @@ def cmd_add(args: argparse.Namespace) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         doc = {"cases": cases} if isinstance(existing, dict) or existing is None else cases
         path.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        console.print(f"[green]✓[/] imported {added} case(s) from {kind} into {escape(str(path))}; your old graders "
-                      "are not needed: the grader and your labels give the calibrated verdict")
+        console.print(f"[green]✓[/] imported {added} case(s) from {kind} into {escape(str(path))}; the grader in "
+                      "evals/gate.toml decides pass or fail from now on")
+        todo = sum(c.get("expected") == "TODO" for c in cases)
+        if todo:
+            console.print(f"[yellow]![/] {todo} case(s) have no expected answer yet and are skipped until you write one")
         return 0
     run = RunSet.load(args.trace)
     firsts = list({t.case_id: t for t in reversed(run.traces)}.values())[::-1]  # one trace per case (first repeat)
@@ -1512,54 +1652,30 @@ def _power_decompose(r: dict[str, Any]) -> int:
     return 0
 
 
-def _print_result(r: dict[str, Any]) -> None:
-    v = r["verdict"]
-    e = r["estimate"]
-    o = r.get("outcome") or {}
-    color = COLORS.get(v, "white")
-    what = "AI-grader pass rate" if r["method"] == "raw" else "true pass rate"
-    level = round(100 * (1 - 2 * r["alpha"]))
-    body = (f"[bold {color}]{v}[/]{'  (blocking)' if o.get('blocking') else ''}  ·  {what} "
-            f"{e['base']['estimate']:.1%} → {e['cand']['estimate']:.1%}  (Δ {100 * e['delta']['estimate']:+.1f} pts, "
-            f"{level}% CI {100 * e['delta']['lo']:+.1f} to {100 * e['delta']['hi']:+.1f})\n"
-            f"{escape(o.get('plain_language') or r['decision']['reason'])}\n"
-            f"[dim]{escape(r['decision']['reason'])} · {r['estimand']} estimand · tolerance {100 * r['margin']:.0f} pts\n"
-            f"method: {r['method']} — {escape(r['method_reason'])}[/]")
-    for b in o.get("reasons") or []:
-        body += f"\n[red]• {escape(b)}[/]"
-    na = o.get("next_action")
-    if na:
-        body += f"\n[bold]cheapest next step:[/] {escape(na['plain'])}"
-    rc = r.get("receipt") or {}
-    if rc.get("plain"):
-        body += f"\n[dim]receipt: {escape(rc['plain'])}[/]"
-    if r.get("blame") and r["blame"].get("headline"):
-        body += f"\n[bold]why:[/] {escape(r['blame']['headline'])}"
-    console.print(Panel(body, title=f"CalibraGate · exit {r['exit_code']}", border_style=color))
-    t = Table("estimator", "main", "PR", f"Δ ({level}% CI)", box=None, header_style="bold dim")
-    for key, name in (("raw", "AI grader (uncorrected)"), ("rg", "Rogan–Gladen (shared cal.)"),
-                      ("ppi", "label-corrected (per version)")):
-        es = r["estimates"]
-        if f"{key}_delta" in es:
-            d = es[f"{key}_delta"]
-            mark = " ◀" if key == r["method"] else ""
-            t.add_row(name + mark, f"{es[key + '_base']['estimate']:.1%}", f"{es[key + '_cand']['estimate']:.1%}",
-                      f"{100 * d['estimate']:+.1f} ({100 * d['lo']:+.1f}, {100 * d['hi']:+.1f})")
-    if r.get("ground_truth"):
-        g = r["ground_truth"]
-        t.add_row("[dim]ground truth (demo)[/]", f"{g['base']:.1%}", f"{g['cand']:.1%}", f"{100 * g['delta']:+.1f}")
-    console.print(t)
+def _print_result(r: dict[str, Any], details: bool = False) -> None:
+    from .report.terminal import print_result
+
+    print_result(console, r, details)
 
 
 # ----------------------------------------------------------------------------------------------------------
+WELCOME = """[bold]CalibraGate[/] tells you whether a change made your AI agent worse, or whether it was just noise.
+
+  cg demo --open                 see it on a finished example, offline
+  cg check before.csv after.csv  compare results you already have
+  cg init                        set up this repository, then run it on every pull request
+  cg explain WORD                what a verdict or a term means"""
+
 GOLDEN = """golden path (`cg` is short for `calibragate`):
   init                 detect the framework; scaffold evals/gate.toml, ten draft cases, CI and grader.lock
-  check BASE PR        grade the PR's run against the baseline's (exit codes below)
+  status               what is set up, what is missing, and the next step
+  record               run your agent on the cases and save evals/run.jsonl
+  check                compare it with main's (or: check BEFORE AFTER, recordings or result files)
   check --model NEW    certify a model switch: both arms live, interleaved; writes a Migration Certificate
-  label BASE PR        grade a few answers yourself (--web opens the browser labeller on :7801)
+  label                grade a few answers yourself (--web opens the browser labeller on :7801)
   add FILE             turn traces, a Promptfoo or OpenAI Evals suite, or a Langfuse export into cases
 
-expert commands: `cg x COMMAND` (record, replay, store, mine, blame, calibrate, judge-swap, bot, mcp, ...);
+expert commands: `cg x COMMAND` (replay, store, mine, blame, calibrate, judge-swap, bot, mcp, ...);
 the old names keep working without the `x`.
 
 exit codes:
@@ -1580,6 +1696,7 @@ ARG_HELP: dict[str | tuple[str, str], str] = {
     "calibration": "calibration JSON written by `calibrate` (default: from the config)",
     "cases": "cases file (YAML or JSONL) with id, input and expected per case",
     "max_sites": "how many blamed steps to show",
+    "config": "evals/gate.toml or calibragate.yaml (default: auto-detect)",
     "baseline": "cassette of the base branch (JSONL or OTLP JSON)",
     "candidate": "cassette of the pull request",
     "which": "draw from both runs (default), only the baseline, or only the candidate",
@@ -1626,9 +1743,25 @@ def _fill_help(p: argparse.ArgumentParser) -> None:
                         b.help = ARG_HELP.get((name, b.dest)) or ARG_HELP.get(b.dest)
 
 
+class _Parser(argparse.ArgumentParser):
+    """Exit 64 on a usage error (2 means NOT_ENOUGH_EVIDENCE) and suggest the command that was probably meant."""
+
+    def error(self, message: str) -> Any:
+        import difflib
+
+        m = re.search(r"invalid choice: '([^']*)'", message)
+        if m and "COMMAND" in message:
+            sub = next(a for a in self._actions if isinstance(a, argparse._SubParsersAction))
+            near = difflib.get_close_matches(m.group(1), list(sub.choices), n=2)
+            message = f"there is no command {m.group(1)!r}" + (f"; did you mean {' or '.join(near)}?" if near else
+                                                               "; cg --help lists them")
+            self.exit(64, f"calibragate: {message}\n")
+        self.exit(64, f"calibragate: {message}\n{self.format_usage()}")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="calibragate", description="Statistically honest CI gates for AI agents.",
-                                epilog=GOLDEN, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = _Parser(prog="calibragate", description="Did a change make your AI agent worse, or was it just noise?",
+                epilog=GOLDEN, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=f"calibragate {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
@@ -1636,8 +1769,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--config", help="evals/gate.toml or calibragate.yaml (default: auto-detect)")
 
     def gate_args(sp: argparse.ArgumentParser) -> None:
-        sp.add_argument("baseline", nargs="?", help="cassette of the base branch (JSONL, OTLP JSON or store://FP)")
-        sp.add_argument("candidate", nargs="?", help="cassette of the pull request")
+        sp.add_argument("baseline", nargs="?", metavar="BEFORE",
+                        help="results or recording of the current version (default: found in evals/ and git)")
+        sp.add_argument("candidate", nargs="?", metavar="AFTER", help="the same for the changed version")
         sp.add_argument("--baseline-label")
         sp.add_argument("--candidate-label")
         sp.add_argument("--report", help="write the interactive HTML report")
@@ -1689,6 +1823,18 @@ def build_parser() -> argparse.ArgumentParser:
                                              "computed for these exact runs")
         sp.add_argument("--fail-on-inconclusive", action="store_true", help=argparse.SUPPRESS)  # now the default
         sp.add_argument("--no-fail", action="store_true", help="always exit 0 (report only)")
+        sp.add_argument("--open", action="store_true", help="open the full report in the browser")
+        sp.add_argument("--details", action="store_true", help="also print the statistics behind the verdict")
+        t = sp.add_argument_group("result tables (CSV, JSON, Promptfoo, DeepEval, Inspect, EvalShift, JUnit)",
+                                  "Columns are detected; these settle what cannot be")
+        t.add_argument("--graded-by", choices=["code", "human", "ai"],
+                       help="who decided pass or fail. code and human are taken as correct; ai stays advisory")
+        t.add_argument("--id-col", metavar="NAME", help="column that names the case")
+        t.add_argument("--pass-col", metavar="NAME", help="column with pass/fail or a score")
+        t.add_argument("--pass-at", type=float, metavar="SCORE", help="a score of at least this is a pass")
+        t.add_argument("--by", metavar="NAME", help="one file with both versions: column that names the version")
+        t.add_argument("--before", metavar="VERSION", help="one file with both versions: the current one")
+        t.add_argument("--after", metavar="VERSION", help="one file with both versions: the changed one")
         sp.add_argument("--input", help=argparse.SUPPRESS)
         blame_args(sp)
         config_args(sp)
@@ -1718,17 +1864,17 @@ def build_parser() -> argparse.ArgumentParser:
         config_args(sp)
 
     # golden path ------------------------------------------------------------------------------------------
-    sp = sub.add_parser("init", help="scaffold evals/gate.toml, a cases file and the CI workflow")
+    sp = sub.add_parser("init", help="set up this repository: rules, draft cases and the CI workflow")
     sp.add_argument("--dir", default=".")
     sp.add_argument("--profile", choices=["annoying", "costly", "dangerous", "regulated"], default="costly",
                     help="annoying: 10 pts / 5%%; costly: 5 pts / 2.5%%; dangerous, regulated: 3 pts / 2.5%%")
     sp.add_argument("--agent", help="module:function that answers one case input (default: detected)")
-    sp.add_argument("--provider", choices=["anthropic", "openai"], default="anthropic")
-    sp.add_argument("--model", help="grader model (default: the cheapest per effective labelled sample)")
+    sp.add_argument("--provider", choices=["anthropic", "openai"])
+    sp.add_argument("--model", help="grader model (default: fits the provider your code uses)")
     sp.add_argument("--no-workflow", action="store_true")
     sp.set_defaults(fn=cmd_init)
 
-    sp = sub.add_parser("check", help="the gate: grade a PR's run against the baseline's (or --model NEW)")
+    sp = sub.add_parser("check", help="did it get worse? compare two runs or two result files")
     gate_args(sp)
     sp.add_argument("--model", help="certify switching the agent to this model: both arms run live, interleaved")
     sp.add_argument("--current-model", help="the model the agent uses now (default: $MODEL_ENV)")
@@ -1740,7 +1886,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", default="migration", help="--model: folder for both runs and the certificate")
     sp.set_defaults(fn=cmd_check)
 
-    sp = sub.add_parser("label", help="grade a few answers blind (or --import a filled CSV)")
+    sp = sub.add_parser("label", help="grade a few answers yourself, blind (or --import a filled CSV)")
     label_args(sp, positional=True)
     sp.add_argument("--import", dest="import_csv", help="import labels from a filled-in CSV")
     sp.set_defaults(fn=cmd_label)
@@ -1749,14 +1895,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("demo", help="build the offline demo and its report")
     sp.add_argument("--out", default="calibragate-demo")
     sp.add_argument("--open", action="store_true", help="open the report in a browser")
+    sp.add_argument("--details", action="store_true", help="also print the statistics behind the verdict")
     sp.set_defaults(fn=cmd_demo)
 
+    sp = sub.add_parser("status", help="what is set up here, what is missing, and the next step")
+    sp.set_defaults(fn=cmd_status)
+
+    sp = sub.add_parser("explain", help="a verdict, an exit code or a term in plain words")
+    sp.add_argument("term", nargs="*", help="e.g. regression, 2, tolerance, margin of error (nothing: list them)")
+    sp.set_defaults(fn=cmd_explain)
+
     sp = sub.add_parser("record", help="run an agent over test cases live and record a cassette")
-    sp.add_argument("agent", help="module:function taking the case input")
-    sp.add_argument("--cases", required=True)
-    sp.add_argument("--out", required=True)
+    sp.add_argument("agent", nargs="?", help="module:function taking the case input (default: from evals/gate.toml)")
+    sp.add_argument("--cases")
+    sp.add_argument("--out", help="where to write it (default: evals/run.jsonl)")
     sp.add_argument("--label")
-    sp.add_argument("--repeats", type=int, default=3)
+    sp.add_argument("--repeats", type=int, help="runs per case (default: from evals/gate.toml, 3)")
+    config_args(sp)
     sp.add_argument("--faults", help="YAML fault profile to inject into tool calls")
     sp.add_argument("--no-redact", action="store_true", help="skip secret/PII scrubbing")
     sp.add_argument("--workers", type=int, default=1, help="run cases in parallel threads")
@@ -1795,7 +1950,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("add", help="turn production traces or another eval suite into test cases")
     sp.add_argument("trace", help="OTLP JSON, a cassette, a Langfuse export, promptfooconfig.yaml or OpenAI Evals JSONL")
-    sp.add_argument("--from", dest="source", choices=["auto", "trace", "promptfoo", "openai-evals", "langfuse"],
+    sp.add_argument("--from", dest="source", choices=["auto", "trace", "promptfoo", "openai-evals", "langfuse", "csv"],
                     default="auto", help="what the file is (default: detect)")
     sp.add_argument("--cases", default="evals/cases.yaml")
     sp.add_argument("--id")
@@ -1965,7 +2120,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=cmd_queue)
 
     sp = sub.add_parser("import-graded", help="import runs graded elsewhere (Inspect AI log, EvalShift raw.jsonl)")
-    sp.add_argument("format", choices=["inspect", "evalshift"], help="the source format")
+    sp.add_argument("format", choices=["auto", "inspect", "evalshift"],
+                    help="the source format (auto: CSV, JSON, Promptfoo, DeepEval, JUnit, ...)")
     sp.add_argument("path", help="an Inspect .json/.eval log, or an EvalShift run folder or raw.jsonl")
     sp.add_argument("--out", required=True, help="where to write the CalibraGate run (JSONL)")
     sp.add_argument("--label", help="the run's label (default: task or folder name)")
@@ -2059,6 +2215,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     from .judge import JudgeConfigError, SpecError
+    from .locate import NotFound
+    from .onboard import Usage
     from .protocol import ConfigError
     from .store import StoreError
 
@@ -2070,13 +2228,18 @@ def main(argv: list[str] | None = None) -> int:
             pass
     if argv[:1] == ["x"]:  # `cg x COMMAND`: the expert commands; every one also works without the `x`
         argv = argv[1:]
+    if not argv:
+        argv = ["status"]
     args = build_parser().parse_args(argv)
     try:
         return int(args.fn(args) or 0)
     except (ConfigError, JudgeConfigError) as exc:
         console.print(f"[red]config error:[/] {escape(str(exc))}")
         return 78
-    except SpecError as exc:
+    except NotFound as exc:
+        console.print(f"[yellow]nothing to compare:[/] {escape(str(exc))}")
+        return 66
+    except (SpecError, Usage) as exc:
         console.print(f"[red]usage error:[/] {escape(str(exc))}")
         return 64
     except StoreError as exc:

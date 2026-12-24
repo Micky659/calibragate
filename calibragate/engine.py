@@ -347,7 +347,7 @@ def decide(lo: float, hi: float, est: float, margin: float, estimand: str = "sui
 
 
 def next_action(delta: Estimate, margin: float, n: int, repeats: int, labels: int, estimand: str,
-                cost_per_run: float = 0.0) -> dict[str, Any] | None:
+                cost_per_run: float = 0.0, gradable: bool = True) -> dict[str, Any] | None:
     """The cheapest single step that would likely decide an INCONCLUSIVE verdict, from the noise decomposition."""
     lo, hi, est = delta.lo, delta.hi, delta.estimate
     half = (hi - lo) / 2
@@ -376,7 +376,7 @@ def next_action(delta: Estimate, margin: float, n: int, repeats: int, labels: in
             options.append({"type": "add_labels", "quantity": more, "est_cost_usd": 0.0,
                             "est_minutes": round(more * 20 / 60, 1),
                             "plain": f"grade {more} more answers (≈{max(1, round(more * 20 / 60))} min)"})
-        elif not labels:
+        elif not labels and gradable:
             options.append({"type": "add_labels", "quantity": 12, "est_cost_usd": 0.0, "est_minutes": 4.0,
                             "plain": "grade 12 answers (≈4 min) so the AI grader is checked by a human"})
     else:

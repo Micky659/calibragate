@@ -41,7 +41,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "type": {"enum": ["llm", "python"]},
+        "type": {"enum": ["llm", "python", "imported"], "description": "llm: an AI grader; python: your function; imported: the pass/fail the results file came with"},
+        "exact": {"type": "boolean", "default": false, "description": "python only: this check defines what is correct, so no human labels are needed"},
+        "graded_by": {"enum": ["code", "human", "ai"], "description": "imported only: who decided pass or fail"},
         "provider": {"enum": ["anthropic", "openai"]},
         "model": {"type": "string"}, "base_url": {"type": "string"}, "api_key_env": {"type": "string"},
         "temperature": {"type": ["number", "null"]}, "effort": {"type": "string"},

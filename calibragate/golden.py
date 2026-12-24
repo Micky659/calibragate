@@ -6,9 +6,11 @@ and graders, get a calibrated verdict.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import math
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -35,7 +37,9 @@ FRAMEWORKS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("anthropic", ("anthropic",), "the calling file:line"),
     ("openai", ("openai",), "the calling file:line"),
 )
-_ENTRY_RX = re.compile(r"^(?:async\s+)?def\s+((?:run|answer|agent|respond|handle|invoke|chat)\w*|main)\s*\(", re.M)
+_ENTRY_RX = re.compile(r"^(?:(?:run|answer|agent|respond|handle|invoke|chat|ask|reply|solve)(?:_\w+)?|main)$")
+_SKIP_DIRS = {".venv", "venv", "env", "node_modules", ".git", "tests", "test", "site-packages", "build", "dist",
+              "__pycache__", ".tox", "migrations"}
 
 
 @dataclass
@@ -45,28 +49,50 @@ class Detection:
     agent: str | None
     step_source: str
     providers: list[str]
+    model: str | None = None  # the first model named in the code
+    base_url: str | None = None
+    api_key_env: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return self.__dict__.copy()
 
 
+def _sources(root: Path, limit: int = 400) -> list[Path]:
+    out: list[Path] = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
+        out += [Path(folder) / f for f in sorted(files) if f.endswith(".py")]
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def _entry(tree: ast.Module) -> str | None:
+    """A top-level function that can be called with one question."""
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _ENTRY_RX.match(node.name):
+            a = node.args
+            positional = len(a.posonlyargs) + len(a.args)
+            required = positional - len(a.defaults) + sum(d is None for d in a.kw_defaults)
+            if positional >= 1 and required <= 1:
+                return node.name
+    return None
+
+
 def detect(root: Path) -> Detection:
-    """Which agent framework and model providers a repository uses, and a guess at its entry point."""
+    """Which agent framework and model providers a repository uses, its entry point, and the model it already calls."""
     deps = ""
     for name in ("pyproject.toml", "requirements.txt", "requirements.in", "setup.cfg", "Pipfile", "uv.lock"):
         p = root / name
         if p.exists():
             deps += p.read_text(encoding="utf-8", errors="replace").lower() + "\n"
-    sources = [p for p in root.rglob("*.py") if not any(part in {".venv", "venv", "node_modules", ".git", "tests",
-                                                                  "site-packages", "build", "dist"}
-                                                         for part in p.parts)][:400]
-    imports = ""
-    for p in sources:
+    texts = []
+    for p in _sources(root):
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")
+            texts.append((p, p.read_text(encoding="utf-8", errors="replace")))
         except OSError:
             continue
-        imports += "\n".join(line for line in text.splitlines() if line.startswith(("import ", "from "))) + "\n"
+    imports = "\n".join(line for _, t in texts for line in t.splitlines() if line.startswith(("import ", "from "))) + "\n"
     found, evidence = None, []
     for fw, names, _ in FRAMEWORKS:
         for n in names:
@@ -77,19 +103,38 @@ def detect(root: Path) -> Detection:
                 found = found or fw
                 break
     providers = [fw for fw in ("anthropic", "openai", "litellm") if any(e.startswith(fw + ":") for e in evidence)]
-    agent = None
-    for p in sorted(sources, key=lambda q: (len(q.parts), "agent" not in q.name)):
+    agent: str | None = None
+    for p, text in sorted(texts, key=lambda q: (len(q[0].parts), "agent" not in q[0].name)):
         try:
-            text = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            fn = _entry(ast.parse(text))
+        except (SyntaxError, ValueError):
             continue
-        m = _ENTRY_RX.search(text)
-        if m:
-            mod = ".".join(p.relative_to(root).with_suffix("").parts)
-            agent = f"{mod}:{m.group(1)}"
+        if fn:
+            parts = p.relative_to(root).with_suffix("").parts
+            if parts[0] == "src" and len(parts) > 1:  # installed packages leave `src` out of the import path
+                parts = parts[1:]
+            agent = f"{'.'.join(parts[:-1] if parts[-1] == '__init__' and len(parts) > 1 else parts)}:{fn}"
             break
     step = next((s for fw, _, s in FRAMEWORKS if fw == found), "the calling file:line")
-    return Detection(found, evidence, agent, step, providers)
+    code = "\n".join(t for _, t in texts)
+    model = re.search(r"""\bmodel(?:_name)?\s*[=:]\s*["']([\w./:-]{3,60})["']""", code)
+    url = re.search(r"""\bbase_url\s*=\s*["'](https?://[^"'\s]+)["']""", code)
+    key = next((k for k in re.findall(r"""["']([A-Z][A-Z0-9_]*API_KEY)["']""", code) if k != "OPENAI_API_KEY"), None)
+    return Detection(found, evidence, agent, step, providers, model.group(1) if model else None,
+                     url.group(1) if url else None, key if url else None)
+
+
+def suggest_grader(det: Detection) -> dict[str, Any] | None:
+    """A grader that works with the key the project already has. None: the default choice by price is fine."""
+    if "openai" not in det.providers or "anthropic" in det.providers:
+        return None
+    model = det.model if det.model and not det.model.startswith("claude") else "TODO"
+    out: dict[str, Any] = {"provider": "openai", "model": model}
+    if det.base_url:
+        out["base_url"] = det.base_url
+        if det.api_key_env:
+            out["api_key_env"] = det.api_key_env
+    return out
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -310,8 +355,27 @@ def _unique_ids(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return cases
 
 
+def cases_from_table(path: Path) -> list[dict[str, Any]]:
+    """A CSV of questions: an input column, and optionally an id and an expected answer."""
+    import csv
+
+    from .results import EXPECTED, ID, INPUT, ResultsError, _find, _read_text
+
+    lines = _read_text(path).splitlines()
+    delim = max((",", ";", "\t"), key=lines[0].count) if lines else ","
+    rows = list(csv.DictReader(lines, delimiter=delim))
+    cols = list(rows[0]) if rows else []
+    inp, exp, cid = _find(cols, INPUT), _find(cols, EXPECTED), _find(cols, ID)
+    if inp is None:
+        raise ResultsError(f"{path}: no column with the question. Call it `input`. Columns: {', '.join(map(str, cols))}")
+    return _unique_ids([{"id": str(r.get(cid) or k + 1) if cid else f"case-{k + 1}", "input": r[inp],
+                         "expected": (r.get(exp) if exp else None) or "TODO"} for k, r in enumerate(rows) if r.get(inp)])
+
+
 def detect_suite(path: Path) -> str:
     name = path.name.lower()
+    if path.suffix in (".csv", ".tsv"):
+        return "csv"
     if "promptfoo" in name or (path.suffix in (".yaml", ".yml") and "tests:" in path.read_text(encoding="utf-8")):
         return "promptfoo"
     if path.suffix == ".jsonl":

@@ -31,7 +31,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .model import OUTPUT_MESSAGES, RunSet, Span, Trace
+from .model import OUTPUT_MESSAGES, RunSet, Span, Trace, stable_hash
 
 Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, Any]]
 
@@ -336,7 +336,9 @@ IMPORTED = "calibragate.import.score"
 
 def _trace(case_id: str, repeat: int, label: str, inp: Any, target: Any, output: str, score: Any,
            explanation: str = "") -> Trace:
-    tid = f"{label}-{case_id}-{repeat}"
+    # two runs of the same task share label, case and repeat: without the content in the id, the verdicts of one would
+    # overwrite the other's when both are graded together
+    tid = f"{label}-{case_id}-{repeat}-{stable_hash([output, score, explanation], 8)}"
     root = Span(span_id=f"{tid}-root", trace_id=tid, parent_id=None, name="imported",
                 attributes={"gen_ai.operation.name": "invoke_agent", OUTPUT_MESSAGES: output,
                             IMPORTED: score, "calibragate.import.explanation": explanation})

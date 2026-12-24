@@ -176,7 +176,8 @@ def build_record(result: dict[str, Any], kind: str = "pull_request", previous: s
             "completeness": {"cases_paired": result["cases_paired"],
                              "cases_only_base": len(result.get("cases_only_base") or []),
                              "cases_only_cand": len(result.get("cases_only_cand") or []),
-                             "calibrated": result.get("calibrated", False),
+                             # human labels corrected the grader; code-graded results have none to correct
+                             "calibrated": bool(result.get("calibrated")) and result["method"] != "raw",
                              **(result.get("replay_integrity") or {"nearest_substitutions": 0, "stale_spans": 0})},
             "traces": {"base_run": result["base"]["run_id"], "cand_run": result["cand"]["run_id"],
                        "base_traces": result["base"].get("traces"), "cand_traces": result["cand"].get("traces"),

@@ -9,7 +9,7 @@
 :root{
   --paper:#F2F3EE; --panel:#FFFFFF; --sunk:#F7F8F4; --ink:#13161D; --ink2:#3B4250; --muted:#5B6270; --line:#E1E3DA; --line2:#CDD0C5;
   --pass:#12805C; --pass-s:#E3F3EC; --fail:#C8352C; --fail-s:#FBE6E3; --inc:#5A49C6; --inc-s:#ECE9FB;
-  --chg:#C98A12; --chg-s:#FBF1DC; --add:#0E8486; --add-s:#DDF2F2; --rem:#B5504A; --rem-s:#F8E4E2;
+  --chg:#C98A12; --chg-s:#FBF1DC; --add:#0A6E70; --add-s:#DDF2F2; --rem:#B5504A; --rem-s:#F8E4E2;
   --violet:#5A49C6; --mono:"JetBrains Mono",ui-monospace,"Cascadia Code",SFMono-Regular,Consolas,monospace;
   --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   --r:10px; --shadow:0 1px 0 rgba(19,22,29,.04),0 8px 24px -16px rgba(19,22,29,.18);
@@ -47,6 +47,7 @@ section{margin-top:22px}
 
 /* hero */
 .hero{display:grid;grid-template-columns:340px 1fr;gap:0;overflow:hidden}
+section.hero{margin-top:0}
 @media (max-width:980px){.hero{grid-template-columns:1fr}}
 .verdict{padding:22px 22px 20px;position:relative;color:#fff}
 .verdict.REGRESSION{background:linear-gradient(160deg,#C8352C,#9E241E)}
@@ -176,7 +177,6 @@ footer p{max-width:72ch}
 .card>.bd{overflow-x:auto}
 .plot .chart{overflow-x:auto;-webkit-overflow-scrolling:touch}
 @media (max-width:720px){
-  .plot .chart svg{min-width:600px}
   .wrap{padding:0 14px}
   .runs,.brand small{display:none}
   .hero .verdict .word{font-size:28px}
@@ -190,6 +190,7 @@ footer p{max-width:72ch}
   input.search{margin-left:0;min-width:0;width:100%}
   .plot{padding:14px}
 }
+tr.row:focus-visible,.diff .cell:focus-visible,a:focus-visible,button:focus-visible{outline:2px solid var(--violet);outline-offset:-2px}
 .pill{display:inline-block;font:11px var(--mono);border:1px solid var(--line2);border-radius:999px;padding:1px 8px;color:var(--ink2);background:var(--panel)}
 .trow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 </style>
@@ -226,8 +227,10 @@ const pts = (x, d = 1) => (x == null || isNaN(x)) ? "–" : (x >= 0 ? "+" : "−
 const num = (x, d = 0) => (x == null || isNaN(x)) ? "–" : Number(x).toLocaleString(undefined, {maximumFractionDigits: d, minimumFractionDigits: d});
 const rel = (a, b) => (!a || a === 0) ? null : (b - a) / a;
 const short = site => { const segs = String(site || "").split("/").filter(x => !x.startsWith("invoke_workflow:case")).map(x => (x.split(":").slice(1).join(":") || x).replace(/#\d+$/, "")); return segs.slice(-2).join(" › ") || site; };
-const METHOD = {ppi: "corrected with human labels", rg: "Rogan–Gladen · shared calibration", raw: "raw AI grader · not human-checked"};
-const TITLE = {PASS: "Safe to merge", REGRESSION: "Worse than main", NOT_ENOUGH_EVIDENCE: "Not enough evidence yet", INCONCLUSIVE: "Not enough evidence yet", JUDGE_UNTRUSTED: "Grader not trusted", CONTRACT_VIOLATION: "Breaks a rule", PROTOCOL_CHANGE: "Changes its own grading", ADVISORY: "Looks fine · advisory"};
+const TABLE = !!(D.cand.meta || {}).imported_from;  // result files: no steps, no code, no pull request
+const OLD = TABLE ? "before" : "main", NEW = TABLE ? "after" : "PR";
+const METHOD = {ppi: "corrected with human labels", rg: "Rogan–Gladen · shared calibration", raw: D.exact ? "pass/fail as recorded" : "raw AI grader · not human-checked"};
+const TITLE = {PASS: "Safe to merge", REGRESSION: TABLE ? "Worse than before" : "Worse than main", NOT_ENOUGH_EVIDENCE: "Not enough evidence yet", INCONCLUSIVE: "Not enough evidence yet", JUDGE_UNTRUSTED: "Grader not trusted", CONTRACT_VIOLATION: "Breaks a rule", PROTOCOL_CHANGE: "Changes its own grading", ADVISORY: "Unchecked result · advisory"};
 const VCOL = {PASS: "#12805C", REGRESSION: "#C8352C", CONTRACT_VIOLATION: "#B83A22", JUDGE_UNTRUSTED: "#A8550F", PROTOCOL_CHANGE: "#1F6A8A", ADVISORY: "#4B5262"};
 const LEVEL = Math.round(100 * (1 - 2 * (D.alpha ?? 0.025)));
 
@@ -241,35 +244,37 @@ const LEVEL = Math.round(100 * (1 - 2 * (D.alpha ?? 0.025)));
 const app = $("#app");
 app.append(h("div", {},
   h("h1", {}, D.title || `${D.cand.label} vs ${D.base.label}`),
-  h("div", {class: "sub"}, `${D.cases_paired} paired cases · ${D.cand.repeats} repeat(s) each · AI grader ${D.judge.model} · ${new Date(D.created * 1000).toLocaleString()}`)
+  h("div", {class: "sub"}, `${D.cases_paired} paired cases · ${D.cand.repeats} repeat(s) each · ${TABLE && D.judge.type === "imported" ? "pass/fail from the results files" : (D.exact ? "graded by " : "AI grader ") + D.judge.model} · ${new Date(D.created * 1000).toLocaleString()}`)
 ));
 
 /* ---------------- verdict + forest plot ---------------- */
 function forest() {
   const E = D.estimates, rows = [];
-  if (E.raw_delta) rows.push({k: "raw", name: "AI grader, uncorrected", e: E.raw_delta});
+  if (E.raw_delta) rows.push({k: "raw", name: D.exact ? "Pass/fail as recorded" : "AI grader, uncorrected", e: E.raw_delta});
   if (E.rg_delta) rows.push({k: "rg", name: "Rogan–Gladen, shared calibration", e: E.rg_delta});
   if (E.ppi_delta) rows.push({k: "ppi", name: "Label-corrected, per-version labels", e: E.ppi_delta});
   const truth = D.ground_truth ? D.ground_truth.delta : null;
-  const W = 720, rowH = 38, top = 24, left = 228, right = 70, H = top + rows.length * rowH + 34;
+  const small = window.innerWidth < 720;  // names go above the bars, so zero and the limit stay in view
+  const W = small ? 360 : 720, rowH = small ? 52 : 38, top = 24, left = small ? 14 : 228, right = small ? 52 : 70, H = top + rows.length * rowH + 34;
   let lo = Math.min(-D.margin, ...rows.map(r => r.e.lo), truth ?? 0), hi = Math.max(0.02, ...rows.map(r => r.e.hi), truth ?? 0);
   lo = Math.floor((lo - 0.02) * 20) / 20; hi = Math.ceil((hi + 0.02) * 20) / 20;
+  const step = [0.05, 0.1, 0.2, 0.25, 0.5].find(t => (hi - lo) / t <= (small ? 7 : 12)) || 0.5;
   const x = v => left + (v - lo) / (hi - lo) * (W - left - right);
   const g = s("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": "Estimated change in true pass rate by estimator"});
   g.append(s("rect", {x: x(-D.margin), y: top - 8, width: x(0) - x(-D.margin), height: rows.length * rowH + 8, fill: "#ECE9FB"}));
   g.append(s("text", {x: (x(-D.margin) + x(0)) / 2, y: top - 12, "text-anchor": "middle", "font-size": 10.5, fill: "#5A49C6"}, `margin ${pts(-D.margin, 0)}`));
-  for (let t = lo; t <= hi + 1e-9; t += 0.05) {
-    const xx = x(t);
+  for (let i = Math.ceil(lo / step - 1e-9); i * step <= hi + 1e-9; i++) {
+    const t = i * step, xx = x(t);
     g.append(s("line", {x1: xx, x2: xx, y1: top - 4, y2: top + rows.length * rowH, stroke: Math.abs(t) < 1e-9 ? "#13161D" : "#E1E3DA", "stroke-width": Math.abs(t) < 1e-9 ? 1.3 : 1}));
-    g.append(s("text", {x: xx, y: H - 12, "text-anchor": "middle", "font-size": 11, fill: "#6B7280"}, `${pts(t, 0)}`));
+    g.append(s("text", {x: xx, y: H - 12, "text-anchor": "middle", "font-size": 11, fill: "#6B7280"}, i === 0 ? "0" : pts(t, 0)));
   }
   g.append(s("text", {x: W - right + 8, y: H - 12, "font-size": 11, fill: "#6B7280"}, "pts"));
   rows.forEach((r, i) => {
-    const y = top + i * rowH + rowH / 2, chosen = r.k === D.method;
-    const col = chosen ? (VCOL[D.verdict] || "#5A49C6") : "#8B919C";
-    if (chosen) g.append(s("rect", {x: 0, y: y - rowH / 2 + 3, width: W, height: rowH - 6, rx: 6, fill: "#13161D", "fill-opacity": .04}));
-    g.append(s("text", {x: 12, y: y + 4, "font-size": 13, "font-weight": chosen ? 700 : 500, fill: chosen ? "#13161D" : "#3B4250"}, r.name));
-    if (chosen) g.append(s("text", {x: 12, y: y + 17, "font-size": 10, fill: "#6B7280"}, "used for the verdict"));
+    const y = top + i * rowH + rowH / 2 + (small ? 9 : 0), chosen = r.k === D.method;
+    const col = chosen ? (VCOL[D.verdict] || "#5A49C6") : "#697080";
+    if (chosen) g.append(s("rect", {x: 0, y: y - rowH / 2 + (small ? -6 : 3), width: W, height: rowH - 6, rx: 6, fill: "#13161D", "fill-opacity": .04}));
+    g.append(s("text", {x: 12, y: small ? y - 15 : y + 4, "font-size": 13, "font-weight": chosen ? 700 : 500, fill: chosen ? "#13161D" : "#3B4250"}, r.name));
+    if (chosen && !small) g.append(s("text", {x: 12, y: y + 17, "font-size": 10, fill: "#6B7280"}, "used for the verdict"));
     g.append(s("line", {x1: x(r.e.lo), x2: x(r.e.hi), y1: y, y2: y, stroke: col, "stroke-width": chosen ? 4 : 2.5, "stroke-linecap": "round"}));
     g.append(s("circle", {cx: x(r.e.estimate), cy: y, r: chosen ? 6.5 : 5, fill: "#fff", stroke: col, "stroke-width": chosen ? 3 : 2}));
     g.append(s("text", {x: W - right + 8, y: y + 4, "font-size": 12, "font-family": "ui-monospace,monospace", fill: col, "font-weight": chosen ? 700 : 500}, pts(r.e.estimate)));
@@ -286,18 +291,18 @@ function forest() {
   const card = h("section", {id: "verdict", class: "card hero"});
   const na = O.next_action;
   const left = h("div", {class: `verdict ${V}`},
-    h("div", {class: "k"}, "Verdict", O.blocking ? h("span", {class: "vtag"}, "BLOCKS MERGE") : null, O.certifying ? h("span", {class: "vtag"}, "CERTIFIED") : null),
+    h("div", {class: "k"}, "Verdict", O.blocking ? h("span", {class: "vtag"}, TABLE ? "WOULD BLOCK A MERGE" : "BLOCKS MERGE") : null, O.certifying ? h("span", {class: "vtag"}, "CERTIFIED") : null),
     h("div", {class: "exit"}, `exit ${D.exit_code}`),
     h("div", {class: "word"}, TITLE[V] || V),
     h("div", {class: "code"}, V),
     h("div", {class: "plain"}, O.plain_language || dec.reason),
     h("div", {class: "reason"}, dec.reason),
     h("div", {class: "big"}, pts(est.delta.estimate), h("small", {}, "pts")),
-    h("div", {class: "ci"}, `${LEVEL}% CI [${pts(est.delta.lo)}, ${pts(est.delta.hi)}] · ${D.method === "raw" ? "AI-grader" : "true"} pass rate ${pct(est.base.estimate)} → ${pct(est.cand.estimate)}`),
+    h("div", {class: "ci"}, `${LEVEL}% CI [${pts(est.delta.lo)}, ${pts(est.delta.hi)}] · ${D.exact ? "" : !D.calibrated ? "AI-grader " : "true "}pass rate ${pct(est.base.estimate)} → ${pct(est.cand.estimate)}`),
     h("div", {class: "meth"}, METHOD[D.method] || D.method),
     na ? h("div", {class: "next"}, h("b", {}, "Cheapest next step"), na.plain) : null);
   const right = h("div", {class: "plot"},
-    h("div", {class: "t"}, h("h2", {}, "Change in true pass rate, by estimator"), h("span", {class: "sub"}, `tolerance ${pct(D.margin, 0)} · ${D.estimand || "population"} estimand`)),
+    h("div", {class: "t"}, h("h2", {}, Object.keys(D.estimates).filter(k => k.endsWith("_delta")).length > 1 ? "Change in true pass rate, by estimator" : "Likely change in the pass rate"), h("span", {class: "sub"}, `tolerance ${pct(D.margin, 0)} · ${D.estimand || "population"} estimand`)),
     h("div", {class: "chart"}, forest()),
     h("div", {class: "legend"},
       h("span", {}, h("i", {class: "sw", style: "background:#ECE9FB"}), "tolerated drop"),
@@ -331,19 +336,20 @@ function forest() {
       h("div", {class: "v"}, fmt(to), unit, " ", h("span", {class: "from"}, `from ${fmt(from)}${unit}`)),
       h("div", {class: `d ${cls}`}, r == null ? "–" : `${r >= 0 ? "+" : "−"}${Math.abs(100 * r).toFixed(0)}%`));
   };
-  const pass = h("div", {class: "kpi"}, h("div", {class: "l"}, D.method === "raw" ? "Pass rate (judge, uncalibrated)" : "True pass rate (calibrated)"),
+  const pass = h("div", {class: "kpi"}, h("div", {class: "l"}, D.exact ? "Pass rate" : !D.calibrated ? "Pass rate (judge, uncalibrated)" : "True pass rate (calibrated)"),
     h("div", {class: "v"}, pct(e.cand.estimate), " ", h("span", {class: "from"}, `from ${pct(e.base.estimate)}`)),
     h("div", {class: `d ${e.delta.estimate < -D.margin ? "bad" : "neutral"}`}, `${pts(e.delta.estimate)} pts`));
   app.append(h("section", {}, h("div", {class: "card kpis"}, pass,
-    item("Tokens per run", b.tokens_mean, c.tokens_mean, v => num(v), true),
-    item("Cost per 1k runs", b.cost_mean * 1000, c.cost_mean * 1000, v => "$" + num(v, 2), true),
-    item("Latency p95", b.latency_p95, c.latency_p95, v => num(v), true, " ms"),
-    item("Tool calls per run", b.tool_calls_mean, c.tool_calls_mean, v => num(v, 1), true))));
+    b.tokens_mean || c.tokens_mean ? item("Tokens per run", b.tokens_mean, c.tokens_mean, v => num(v), true) : "",
+    b.tokens_mean || c.tokens_mean ? item("Cost per 1k runs", b.cost_mean * 1000, c.cost_mean * 1000, v => v ? "$" + num(v, 2) : "unknown", true) : "",
+    b.latency_p95 >= 1 || c.latency_p95 >= 1 ? item("Latency p95", b.latency_p95, c.latency_p95, v => num(v), true, " ms") : "",
+    b.tool_calls_mean || c.tool_calls_mean ? item("Tool calls per run", b.tool_calls_mean, c.tool_calls_mean, v => num(v, 1), true) : "")));
 })();
 
 /* ---------------- blame ---------------- */
 (function blame() {
   const B = D.blame;
+  if (!B && (D.cand.meta || {}).imported_from) return;  // a results table has no steps to blame
   const card = h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Why it regressed"),
     h("span", {class: "sub"}, B ? (B.method === "counterfactual" ? `counterfactual replay · ${B.reproduced} of ${B.regressed_cases} regressions reproduced` : "first divergence (heuristic: no replay)") : "")));
   const bd = h("div", {class: "bd"});
@@ -387,6 +393,7 @@ function forest() {
   bd.append(h("div", {class: "checks", style: "margin-top:12px"}, J.checks.map(c => h("div", {class: `check ${c.status}`}, h("span", {class: "id"}, c.id), h("span", {}, c.message)))));
   bd.append(h("div", {class: "note"}, `${J.labels.base + J.labels.cand} human labels were drawn from these two runs by Neyman-allocated Poisson sampling (inverse-probability weighted), graded blind to version and AI-grader verdict${J.labels.unsure && (J.labels.unsure.base + J.labels.unsure.cand) ? `; ${J.labels.unsure.base + J.labels.unsure.cand} marked “?” count at their worst case` : ""}. Invariance probes: ${J.probes_run || "–"}.`));
   jcard.append(bd);
+  const showJudge = !D.exact, showContract = D.contract.present || !TABLE;  // nothing to say about either: leave it out
 
   const C = D.contract;
   const ccard = h("div", {class: "card", id: "contract"}, h("div", {class: "hd"}, h("h2", {}, "Behavioural contract"), h("span", {class: "sub"}, C.present ? "mined from main's passing runs" : "no contract")));
@@ -411,36 +418,37 @@ function forest() {
         h("td", {class: `num ${x.significant ? "bad" : ""}`}, `${x.delta > 0 ? "+" : ""}${Math.round(x.delta * 100)} pts${x.significant ? " ⚑" : ""}`))))));
   }
   ccard.append(cb);
-  app.append(h("section", {id: "judge", class: "grid g2"}, jcard, ccard));
+  if (showJudge || showContract) app.append(h("section", {id: "judge", class: `grid ${showJudge && showContract ? "g2" : ""}`}, showJudge ? jcard : null, showContract ? ccard : null));
 })();
 
 /* ---------------- cases + trace diff ---------------- */
 (function cases() {
   const card = h("div", {class: "card"});
   const counts = D.case_status || {};
-  const filters = [["all", "All", D.cases.length], ["regressed", "Regressed", counts.regressed || 0], ["improved", "Improved", counts.improved || 0], ["flaky", "Flaky", counts.flaky || 0], ["contract", "Contract", D.cases.filter(c => c.new_errors).length], ["same_fail", "Both fail", counts.same_fail || 0]];
+  const filters = [["all", "All", D.cases.length], ["regressed", "Regressed", counts.regressed || 0], ["improved", "Improved", counts.improved || 0], ["flaky", "Flaky", counts.flaky || 0], ["contract", "Contract", D.cases.filter(c => c.new_errors).length], ["same_fail", "Both fail", counts.same_fail || 0]].filter(f => !(TABLE && f[0] === "contract"));
   let active = (counts.regressed ? "regressed" : "all"), query = "";
   const fwrap = h("div", {class: "filters"});
-  const search = h("input", {class: "search", type: "search", placeholder: "Search cases…", oninput: e => { query = e.target.value.toLowerCase(); draw(); }});
+  const search = h("input", {class: "search", type: "search", placeholder: "Search cases…", "aria-label": "Search cases", oninput: e => { query = e.target.value.toLowerCase(); draw(); }});
   filters.forEach(([k, name, n]) => fwrap.append(h("button", {class: "fchip", "aria-pressed": String(k === active), onclick: e => { active = k; fwrap.querySelectorAll(".fchip").forEach(b => b.setAttribute("aria-pressed", "false")); e.currentTarget.setAttribute("aria-pressed", "true"); draw(); }}, name, h("span", {class: "c"}, n))));
   fwrap.append(search);
-  card.append(h("div", {class: "hd"}, h("h2", {}, "Cases"), h("span", {class: "sub"}, h("span", {class: "pips", style: "margin-right:6px"}, h("span", {class: "pip p"}), h("span", {class: "pip f"}), h("span", {class: "pip p h"})), "one square per repeat: judge pass / fail / human-labelled · click a case to diff its traces")), h("div", {class: "bd", style: "padding-bottom:10px"}, fwrap));
+  card.append(h("div", {class: "hd"}, h("h2", {}, "Cases"), h("span", {class: "sub"}, h("span", {class: "pips", style: "margin-right:6px"}, h("span", {class: "pip p"}), h("span", {class: "pip f"}), D.exact ? null : h("span", {class: "pip p h"})), D.exact ? "one square per run: pass or fail · click a case to compare its answers" : `one square per run: pass, fail, graded by a person · click a case to ${TABLE ? "compare its answers" : "diff its traces"}`)), h("div", {class: "bd", style: "padding-bottom:10px"}, fwrap));
   const tbody = h("tbody", {});
-  const table = h("table", {class: "cases"}, h("thead", {}, h("tr", {}, h("th", {}, "Case"), h("th", {}, "Status"), h("th", {}, "Input"), h("th", {}, "main"), h("th", {}, "PR"), h("th", {}, "Contract"), h("th", {}, "First divergence"))), tbody);
+  const table = h("table", {class: "cases"}, h("thead", {}, h("tr", {}, h("th", {}, "Case"), h("th", {}, "Status"), h("th", {}, "Input"), h("th", {}, OLD), h("th", {}, NEW), TABLE ? null : h("th", {}, "Contract"), TABLE ? null : h("th", {}, "First divergence"))), tbody);
   card.append(h("div", {class: "scroll"}, table));
   const viewer = h("div", {id: "viewer"});
   card.append(viewer);
-  const pips = arr => h("span", {class: "pips"}, arr.map(v => h("span", {class: `pip ${v.pass ? "p" : "f"} ${v.human != null ? "h" : ""}`, title: `repeat ${v.repeat}: AI grader ${v.pass ? "pass" : "fail"}${v.human != null ? ` · human ${v.human ? "pass" : "fail"}` : ""} — ${v.reason || ""}`})));
+  const pips = arr => h("span", {class: "pips"}, arr.map(v => h("span", {role: "img", "aria-label": v.pass ? "pass" : "fail", class: `pip ${v.pass ? "p" : "f"} ${v.human != null ? "h" : ""}`, title: `run ${v.repeat + 1}: ${D.exact ? "" : "AI grader "}${v.pass ? "pass" : "fail"}${v.human != null ? ` · human ${v.human ? "pass" : "fail"}` : ""} — ${v.reason || ""}`})));
   let selected = null;
+  const open = c => { selected = c.case_id; draw(); showTrace(c); };
   function draw() {
     tbody.innerHTML = "";
     const rows = D.cases.filter(c => (active === "all" || (active === "contract" ? c.new_errors : c.status === active)) && (!query || (c.case_id + " " + c.input).toLowerCase().includes(query)));
     rows.forEach(c => {
-      const tr = h("tr", {class: `row ${selected === c.case_id ? "sel" : ""}`, onclick: () => { selected = c.case_id; draw(); showTrace(c); }},
+      const tr = h("tr", {class: `row ${selected === c.case_id ? "sel" : ""}`, tabindex: "0", "aria-selected": String(selected === c.case_id), onclick: () => open(c), onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(c); (tbody.querySelector("tr.sel") || tbody).focus(); } }},
         h("td", {class: "mono"}, c.case_id), h("td", {}, h("span", {class: `st ${c.status}`}, c.status.replace("_", " "))),
         h("td", {class: "inp", title: c.input}, c.input), h("td", {}, pips(c.base.verdicts)), h("td", {}, pips(c.cand.verdicts)),
-        h("td", {}, c.new_errors ? h("span", {class: "bad mono"}, `${c.new_errors} new`) : h("span", {class: "neutral"}, "–")),
-        h("td", {class: "mono", style: "color:var(--muted)"}, c.first_divergence ? short(c.first_divergence) : "–"));
+        TABLE ? null : h("td", {}, c.new_errors ? h("span", {class: "bad mono"}, `${c.new_errors} new`) : h("span", {class: "neutral"}, "–")),
+        TABLE ? null : h("td", {class: "mono", style: "color:var(--muted)"}, c.first_divergence ? short(c.first_divergence) : "–"));
       tbody.append(tr);
     });
     if (!rows.length) tbody.append(h("tr", {}, h("td", {colspan: 7, class: "empty-state"}, "No cases match.")));
@@ -453,16 +461,23 @@ function forest() {
   function showTrace(c) {
     viewer.innerHTML = "";
     const T = D.traces[c.case_id];
-    if (!T) { viewer.append(h("div", {class: "empty-state"}, "Trace not embedded for this case (unchanged passing cases are omitted to keep the report small).")); return; }
+    if (!T) { viewer.append(h("div", {class: "empty-state"}, "This case passed both times, so its details are left out to keep the report small.")); return; }
     const bmap = Object.fromEntries(T.base.spans.map(x => [x.id, x])), cmap = Object.fromEntries(T.cand.spans.map(x => [x.id, x]));
     const blameCase = D.blame && (D.blame.cases || []).find(x => x.case_id === c.case_id);
     const rcAddr = blameCase && blameCase.root_cause && blameCase.root_cause.address;
     const span = Math.max(T.base.latency, T.cand.latency, 1);
     const head = h("div", {class: "pad", style: "border-top:1px solid var(--line)"},
-      h("div", {class: "trow"}, h("span", {class: "kicker"}, "Trace diff"), h("code", {}, c.case_id), h("span", {class: "pill"}, `main repeat ${T.base.repeat}: ${num(T.base.latency)} ms · ${num(T.base.tokens)} tok`), h("span", {class: "pill"}, `PR repeat ${T.cand.repeat}: ${num(T.cand.latency)} ms · ${num(T.cand.tokens)} tok`),
+      h("div", {class: "trow"}, h("span", {class: "kicker"}, TABLE ? "Answers" : "Trace diff"), h("code", {}, c.case_id), TABLE ? null : h("span", {class: "pill"}, `main repeat ${T.base.repeat}: ${num(T.base.latency)} ms · ${num(T.base.tokens)} tok`), TABLE ? null : h("span", {class: "pill"}, `PR repeat ${T.cand.repeat}: ${num(T.cand.latency)} ms · ${num(T.cand.tokens)} tok`),
         blameCase && blameCase.root_cause ? h("span", {class: "rc"}, `ROOT CAUSE: ${blameCase.root_cause.kind === "remove" ? "added step " : ""}${short(blameCase.root_cause.site)}`) : null),
       h("div", {style: "margin-top:8px;font-size:13px"}, h("b", {}, "Input: "), c.input), c.expected ? h("div", {style: "font-size:13px;color:var(--muted)"}, h("b", {}, "Reference: "), c.expected) : null);
     viewer.append(head);
+    if (TABLE) {
+      const out = t => (t.spans[0] || {}).output || "", a = out(T.base), b = out(T.cand);
+      if (!a && !b) { viewer.append(h("div", {class: "empty-state"}, "The files have no answers. Add an `output` column to see them here.")); return; }
+      const col = (name, side) => { const pre = h("pre", {}); pre.innerHTML = wordDiff(a, b, side); return h("div", {class: "col"}, h("h3", {}, name), pre); };
+      viewer.append(h("div", {class: "detail"}, col(`before · run ${T.base.repeat + 1}`, "b"), col(`after · run ${T.cand.repeat + 1}`, "c")));
+      return;
+    }
     const grid = h("div", {class: "diff"});
     grid.append(h("div", {class: "h"}, `main · ${D.base.label}`), h("div", {class: "h"}), h("div", {class: "h"}, `PR · ${D.cand.label}`));
     const opCls = op => op === "chat" ? "chat" : op === "execute_tool" ? "tool" : (op === "invoke_agent" || op === "plan") ? "agent" : "";
@@ -484,6 +499,8 @@ function forest() {
       const els = [cell(b, p.depth, span), h("div", {class: "mid"}, h("div", {class: `badge ${p.status}`, title: p.status}, {same: "=", changed: "≠", added: "+", removed: "−"}[p.status])), cell(cc, p.depth, span)];
       if (isRc) els[2].append(h("span", {class: "rc"}, "ROOT CAUSE"));
       const pick = () => { if (selRow) selRow.forEach(e => e.classList.remove("rsel")); selRow = els; els.forEach(e => e.classList.add("rsel")); showDetail(b, cc, p); };
+      els[2].setAttribute("tabindex", "0"); els[2].setAttribute("role", "button");
+      els[2].addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
       els.forEach(e => { e.addEventListener("click", pick); e.addEventListener("mouseenter", () => els.forEach(x => x.classList.add("row-hover"))); e.addEventListener("mouseleave", () => els.forEach(x => x.classList.remove("row-hover"))); });
       grid.append(...els);
       if ((isRc || (!rcAddr && p.status !== "same" && p.depth > 0)) && !selRow) setTimeout(pick, 0);
@@ -515,6 +532,8 @@ function wordDiff(a, b, side) {
   while (j < m) { if (side === "c") out += `<ins>${esc(B[j])}</ins>`; j++; }
   return out;
 }
+
+document.querySelectorAll("nav.tabs a").forEach(a => { if (!$(a.getAttribute("href"))) a.remove(); });
 
 /* ---------------- footer ---------------- */
 app.append(h("footer", {},

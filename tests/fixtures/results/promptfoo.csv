@@ -1,0 +1,41 @@
+word,[echo] Say {{word}},[echo] Reply politely: {{word}}
+hello,"[PASS] (1.00)
+
+Say hello
+
+Pass Reason: All assertions passed","[PASS] (1.00)
+
+Reply politely: hello
+
+Pass Reason: All assertions passed"
+hello,"[PASS] (1.00)
+
+Say hello
+
+Pass Reason: All assertions passed","[PASS] (1.00)
+
+Reply politely: hello
+
+Pass Reason: All assertions passed"
+bye,"[PASS] (1.00)
+
+Say bye
+
+Pass Reason: All assertions passed","[FAIL] (0.00)
+
+Expected output to contain ""Say""
+---
+Reply politely: bye
+
+Fail Reason: Expected output to contain ""Say"""
+bye,"[PASS] (1.00)
+
+Say bye
+
+Pass Reason: All assertions passed","[FAIL] (0.00)
+
+Expected output to contain ""Say""
+---
+Reply politely: bye
+
+Fail Reason: Expected output to contain ""Say"""
