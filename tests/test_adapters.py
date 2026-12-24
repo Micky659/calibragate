@@ -1,4 +1,4 @@
-"""Phase 2.5: annotation-queue round trips (fake transports), importers, GateBench v1."""
+"""Annotation-queue round trips (fake transports), importers, GateBench v1."""
 
 from __future__ import annotations
 

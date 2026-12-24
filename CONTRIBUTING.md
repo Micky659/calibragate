@@ -30,12 +30,21 @@ that shows its error rates does not merge.
   the cause at `file:line` with one next step; and the scope and calibration status, which cannot be removed.
 * Errors exit with a sysexits code (64 usage, 65 bad data, 66 missing file, 69 unavailable, 70 internal, 78 config)
   and never print a traceback unless `CALIBRAGATE_DEBUG=1`.
-* No new runtime dependency without a reason in the PR. The statistics core (`packages/calibragate-core`) depends on
-  numpy only.
+* No new runtime dependency without a reason in the PR. The statistics (`stats.py`, `engine.py`, `sequential.py`)
+  need numpy only.
 * Tests do not call paid APIs. Mock the transport (see `tests/test_adapters.py`) or use the offline demo.
 * Do not commit secrets, real user data or recordings that contain either; `cg redact` exists for that.
 
 ## Formats
 
-Changes to the GVR or CLR schemas follow `GOVERNANCE.md`: add fields, never remove or re-type them within a
-version, and update `schemas/` (the package copy is synced by `scripts/sync_docs.py`).
+The verdict record (GVR) and label record (CLR) are drafts at v0: fields may be added, but none removed or re-typed.
+Records are never rewritten to a newer version. To propose a field, open an issue with its name, type, an example
+record and why a verdict or label needs it. Schema changes go in `schemas/`; `scripts/sync_docs.py` updates the
+package copy.
+
+Exit codes, outcome names and the decision rule are a public interface. They change only in a minor release, with a
+changelog entry.
+
+## Security
+
+Report vulnerabilities privately with "Report a vulnerability" on the repository's Security tab, not in a public issue.

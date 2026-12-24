@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `clr export` warns when it marks every label as not written by the change's author, and takes `--surface`.
+- Removed the untested MLflow plugin and the unpublished `calibragate-core` package.
 
 ## 0.4.1
 

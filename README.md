@@ -165,7 +165,7 @@ cg check runs/base.jsonl runs/pr.jsonl --until decided   # if NOT_ENOUGH_EVIDENC
 | **Importers** | `cg import-graded inspect\|evalshift`: keep Inspect AI scorers or EvalShift results; CalibraGate calibrates them |
 | **Records** | GVR v0 complete, CLR v0 for labels (`cg clr`), in-toto attestations (`cg attest`), a `calibragate.gate` OTel span, a [conformance kit](https://github.com/Micky659/calibragate/tree/master/conformance-kit) and `cg evidence-pack` (pointers to EU AI Act, ISO/IEC 42001, NIST AI RMF and SOC 2 clauses, never a compliance claim) |
 | **Modelbot & badge** | a weekly workflow that certifies a switch off a retiring model and opens a PR ([template](https://github.com/Micky659/calibragate/blob/master/examples/workflows/modelbot.yml)); `cg badge` for a "gated by CalibraGate" badge |
-| **Examples** | the same agent in six frameworks ([`examples/frameworks`](https://github.com/Micky659/calibragate/tree/master/examples/frameworks)) and Inspect, Langfuse and MLflow [integrations](https://github.com/Micky659/calibragate/tree/master/integrations) |
+| **Examples** | the same agent in six frameworks ([`examples/frameworks`](https://github.com/Micky659/calibragate/tree/master/examples/frameworks)) and Inspect and Langfuse [integrations](https://github.com/Micky659/calibragate/tree/master/integrations) |
 
 ## Also in the box
 
@@ -249,7 +249,7 @@ is blocked ([full table](https://github.com/Micky659/calibragate/blob/master/doc
 - **Experimental, off by default:** the sealed holdout (it cut simulated false merges by 2.4 points but multiplied
   NOT ENOUGH EVIDENCE by 8, so it misses its own bar), the drift monitor, and joint power tuning for the
   correction (no measurable width gain). See [`docs/conformance.md`](https://github.com/Micky659/calibragate/blob/master/docs/conformance.md).
-- **Scaffolds are scaffolds.** The six framework examples, the MLflow plugin and the Inspect scorer have not been run
+- **Scaffolds are scaffolds.** The six framework examples and the Inspect scorer have not been run
   against live services. The Inspect AI, EvalShift and PydanticAI importers are tested on real exports.
 - **Simulated demo and bench.** The demo's model, grader and annotator are simulated so it runs offline; its numbers
   illustrate the method, not a benchmark.

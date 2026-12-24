@@ -1,4 +1,4 @@
-"""Phase 2.5: ledger (ULID files, per-system chains, label batches, events), GVR v0, CLR, in-toto, OTel span,
+"""Ledger (ULID files, per-system chains, label batches, events), GVR v0, CLR, in-toto, OTel span,
 assurance levels, evidence pack, control arm, and the six-tool MCP server."""
 
 from __future__ import annotations

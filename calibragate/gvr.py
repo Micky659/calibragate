@@ -366,7 +366,7 @@ def to_intoto(record: dict[str, Any], artifacts: dict[str, str] | None = None) -
 
 def to_otel_span(result: dict[str, Any], record: dict[str, Any] | None = None) -> dict[str, Any]:
     """OTLP/JSON with one `calibragate.gate` span. Attributes under `gen_ai.evaluation.ci.*` are a proposal for the
-    OpenTelemetry GenAI conventions (see docs/drafts/otel-genai-sig-issue.md); nothing in them is standard yet."""
+    OpenTelemetry GenAI conventions; nothing in them is standard yet."""
     import secrets
 
     out, d = result["outcome"], result["estimate"]["delta"]

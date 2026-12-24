@@ -1,4 +1,4 @@
-"""Phase 2.4 statistics: spending boundaries, decide-until, betting CS, hierarchy, judge swap, drift, holdout."""
+"""Spending boundaries, decide-until, betting CS, hierarchy, judge swap, drift, holdout."""
 
 from __future__ import annotations
 

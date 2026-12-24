@@ -1,4 +1,4 @@
-"""Phase 2.5 assets: modelbot, badge, conformance kit, framework scaffolds, server.json."""
+"""Modelbot, badge, conformance kit, framework scaffolds, server.json."""
 
 from __future__ import annotations
 

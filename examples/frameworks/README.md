@@ -13,4 +13,4 @@ The same three-case refund agent in six frameworks, each wired to CalibraGate wi
 | `adk/` | Google ADK | agent and tool calls |
 
 These are scaffolds: they import their framework and need its API key to record. CI only checks that they parse
-(`tests/test_packaging.py`). Three cases are far too few for a verdict; they show the wiring, not the statistics.
+(`tests/test_assets.py`). Three cases are far too few for a verdict; they show the wiring, not the statistics.
