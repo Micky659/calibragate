@@ -44,6 +44,14 @@ jobs:
       - run: |
           calibragate demo --out site
           cp site/report.html site/index.html
+          if [ -f docs/report.png ]; then cp docs/report.png site/report.png; fi
+          python scripts/add_social_meta.py site/index.html \
+            --url https://micky659.github.io/calibragate/ \
+            --title "CalibraGate — Live Demo Report" \
+            --description "CalibraGate report: calibrated regression verdict, judge health, contract checks and counterfactual blame for an AI agent change." \
+            --image https://micky659.github.io/calibragate/report.png \
+            --image-file docs/report.png \
+            --image-alt "CalibraGate demo report showing a REGRESSION verdict, confidence intervals, and key metrics"
           find site -name '*.jsonl' -size +5M -delete
       - uses: actions/upload-pages-artifact@v3
         with:
