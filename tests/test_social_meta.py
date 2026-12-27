@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
 from html.parser import HTMLParser
+from pathlib import Path
 
 from calibragate.report import render_html
 from scripts import add_social_meta
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class _MetaParser(HTMLParser):
@@ -40,8 +44,11 @@ def test_local_report_has_no_social_metadata(demo):
 
 def test_published_page_has_social_metadata(demo, tmp_path):
     _, result = demo
+    report = tmp_path / "report.html"
     index = tmp_path / "index.html"
-    index.write_text(render_html(result), encoding="utf-8")
+    report.write_text(render_html(result), encoding="utf-8")
+    shutil.copy2(report, index)
+    shutil.copy2(ROOT / "docs" / "report.png", tmp_path / "report.png")
 
     assert add_social_meta.main([str(index)]) == 0
 
@@ -52,11 +59,16 @@ def test_published_page_has_social_metadata(demo, tmp_path):
     assert meta["og:title"] == add_social_meta.TITLE
     assert meta["og:description"] == add_social_meta.DESCRIPTION
     assert meta["og:image"] == add_social_meta.IMAGE
+    assert meta["og:image"].startswith("https://")
+    assert (tmp_path / meta["og:image"].rsplit("/", 1)[-1]).is_file()
     assert meta["twitter:card"] == "summary_large_image"
     assert meta["twitter:title"] == add_social_meta.TITLE
     assert meta["twitter:description"] == add_social_meta.DESCRIPTION
     assert meta["twitter:image"] == add_social_meta.IMAGE
     assert updated.index('property="og:image"') < updated.index("</head>")
+
+    report_meta = _parse_meta(report.read_text(encoding="utf-8"))
+    assert not any(k.startswith(("og:", "twitter:")) for k in report_meta)
 
     data = updated.split('<script id="data" type="application/json">', 1)[1].split("</script>", 1)[0]
     assert json.loads(data)["verdict"] == result["verdict"]
