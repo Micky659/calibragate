@@ -44,6 +44,8 @@ jobs:
       - run: |
           calibragate demo --out site
           cp site/report.html site/index.html
+          cp docs/report.png site/report.png
+          python scripts/add_social_meta.py site/index.html
           find site -name '*.jsonl' -size +5M -delete
       - uses: actions/upload-pages-artifact@v3
         with:
